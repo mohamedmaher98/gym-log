@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1F7A4D">
+<meta name="color-scheme" content="light dark">
+<meta name="mobile-web-app-capable" content="yes">
+<title>سجل الجيم</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="row" id="topRow"></div>
+  <div class="bar" id="barWrap" hidden><i id="bar"></i></div>
+  <div class="rest" id="rest" role="timer" aria-live="polite"><span class="t"><span class="l" id="restL">راحة</span><span id="restT">1:30</span></span><button type="button" id="restAdd">+30 ث</button><button type="button" id="restSkip">خلاص</button></div>
+</header>
+<main id="view"></main>
+<nav class="tabs" id="tabs" hidden>
+  <a href="#home" data-r="home"><span class="ic">🏠</span>الرئيسية</a>
+  <a href="#history" data-r="history"><span class="ic">📋</span>السجل</a>
+  <a href="#settings" data-r="settings"><span class="ic">⚙️</span>الإعدادات</a>
+</nav>
+<script src="app.js"></script>
+</body>
+</html>
