@@ -134,7 +134,7 @@
     exList().forEach(x => {
       for (let i = 0; i < x.sets; i++) {
         const s = A.st[sk(x.id, i)];
-        t += `| ${x.name} | ${i + 1} | ${s && s.f && s.w !== "" ? s.w : "MISSING"} | ${s && s.f ? s.r : "MISSING"} | ${s && s.f ? s.f : "MISSING"} |\n`;
+        t += `| ${x.name} | ${i + 1} | ${s && s.f && s.w !== "" ? (x.bw ? "BW" : s.w) : "MISSING"} | ${s && s.f ? s.r : "MISSING"} | ${s && s.f ? s.f : "MISSING"} |\n`;
       }
     });
     t += `\nStretches: ${A.st.step_str ? "done" : "not marked"}\nShoulder pain today: ${A.st.shoulder || "—"}\nSession time: ${sessionMinutes()} min`;

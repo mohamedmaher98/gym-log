@@ -1,6 +1,6 @@
 /* Service worker: cache-first for everything. Bump VERSION on every release
    so the old cache is dropped and phones pick up the new files. */
-const VERSION = "1.0.0";
+const VERSION = "1.0.1";
 const CACHE = "gym-log-" + VERSION;
 const ASSETS = [
   "./",
@@ -17,6 +17,7 @@ const ASSETS = [
   "gifs/0201.gif",
   "gifs/0203.gif",
   "gifs/0238.gif",
+  "gifs/0257.gif",
   "gifs/0276.gif",
   "gifs/0313.gif",
   "gifs/0314.gif",
@@ -29,7 +30,6 @@ const ASSETS = [
   "gifs/0597.gif",
   "gifs/0599.gif",
   "gifs/0602.gif",
-  "gifs/0613.gif",
   "gifs/0669.gif",
   "gifs/0739.gif",
   "gifs/0861.gif",
@@ -37,16 +37,17 @@ const ASSETS = [
   "gifs/1346.gif",
   "gifs/1349.gif",
   "gifs/1365.gif",
-  "gifs/1368.gif",
   "gifs/1377.gif",
   "gifs/1424.gif",
   "gifs/1428.gif",
   "gifs/1459.gif",
   "gifs/1511.gif",
+  "gifs/1512.gif",
   "gifs/1627.gif",
-  "gifs/1685.gif",
+  "gifs/2368.gif",
   "gifs/3013.gif",
   "gifs/3021.gif",
+  "gifs/3119.gif",
 ];
 
 self.addEventListener("install", e => {
