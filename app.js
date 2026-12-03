@@ -188,10 +188,14 @@
     stopClock();
     A.finished = true;
     const wi = weekInfo(A.d0);
-    const rec = { id: A.hid || ("s" + Date.now()), day: A.day, name: A.plan.name, date: A.d0, week: wi.week, block: wi.block, done: doneAll(), total: totalSets(), minutes: sessionMinutes(), text: buildText(), finishedAt: Date.now() };
+    const rows = [];
+    exList().forEach(x => { for (let i = 0; i < x.sets; i++) { const s = A.st[sk(x.id, i)]; rows.push({ id: x.id, name: x.name, set: i + 1, kg: x.bw ? null : (s && s.w !== "" ? Number(s.w) : null), plates: s ? plateCount(x, s.w) : null, reps: s && s.f ? s.r : null, felt: s ? s.f : null }); } });
+    const rec = { id: A.hid || ("s" + Date.now()), day: A.day, name: A.plan.name, date: A.d0, week: wi.week, block: wi.block, done: doneAll(), total: totalSets(), minutes: sessionMinutes(), shoulder: A.st.shoulder || null, rows, text: buildText(), finishedAt: Date.now() };
+    const old = getHist().find(r => r.id === rec.id);
     A.hid = rec.id;
     const ok = upsertHist(rec);
     saveA();
+    if (ok && old && (old.up || inQ(rec.id))) enqueue(rec.id); // changed after upload: send the new version
     return ok ? rec : null;
   }
 
@@ -268,6 +272,8 @@ ${sets}</div></section>`;
 <button type="button" class="copy" id="copy" data-a="finish">خلّصت — انسخ الجلسة</button>
 <textarea id="out" readonly aria-label="نص الجلسة"></textarea>
 <div id="msg" role="status"></div>
+<button type="button" class="btn2 up" data-a="upload">☁ ارفع الجلسة</button>
+<div class="msg" id="umsg" role="status"></div>
 <button type="button" class="reset" data-a="reset">امسح كل اللي سجّلته</button>
 <p class="credit">صور التمارين © Gym visual (gymvisual.com)، من مكتبة hasaneyldrm/exercises-dataset على GitHub</p>`;
     renderShoulder();
@@ -332,6 +338,13 @@ ${sets}</div></section>`;
     if (a === "zoom") { b.classList.toggle("big"); b.parentElement.classList.toggle("zoom"); return; }
     if (a === "sh") { A.st.shoulder = b.dataset.v; touch(); saveA(); renderShoulder(); tickClock(); return; }
     if (a === "finish") { finishSession(); return; }
+    if (a === "upload") {
+      if (!A.touched && doneAll() === 0) { $("umsg").textContent = "مفيش حاجة متسجّلة لسه."; return; }
+      const rec = (A.finished && A.hid && getHist().some(r => r.id === A.hid)) ? getHist().find(r => r.id === A.hid) : commitActive();
+      tickClock(); syncWake();
+      $("umsg").textContent = queueUpload(rec);
+      return;
+    }
     if (a === "reset") {
       if (!confirm("تمسح كل اللي سجّلته في الجلسة دي؟ (السجل نفسه مش هيتمسح)")) return;
       restSkip();
@@ -542,7 +555,7 @@ ${sets}</div></section>`;
     topSimple("السجل");
     const h = sortedHist().reverse();
     if (!h.length) { $("view").innerHTML = `<div class="empty">لسه مفيش جلسات خلصت.<br>لما تدوس "خلّصت — انسخ الجلسة" هتظهر هنا.</div>`; return; }
-    $("view").innerHTML = h.map(r => `<button type="button" class="hl" data-a="hopen" data-id="${esc(r.id)}"><div class="r1"><b>${esc(r.name)}</b><span class="muted">${dmy(r.date)}</span></div><div class="r1"><span class="muted">الأسبوع ${r.week} | Block ${r.block} · ${r.minutes} دقيقة</span><span class="${r.done === r.total ? "ok" : "part"}">${r.done}/${r.total}</span></div></button>`).join("");
+    $("view").innerHTML = h.map(r => `<button type="button" class="hl" data-a="hopen" data-id="${esc(r.id)}"><div class="r1"><b>${esc(r.name)}</b><span class="muted">${dmy(r.date)}</span></div><div class="r1"><span class="muted">الأسبوع ${r.week} | Block ${r.block} · ${r.minutes} دقيقة</span><span class="${r.done === r.total ? "ok" : "part"}">${r.done}/${r.total}</span></div>${upLabel(r) ? `<div class="r1"><span class="muted">${upLabel(r)}</span></div>` : ""}</button>`).join("");
   }
   function renderHistDetail(id) {
     const r = getHist().find(x => x.id === id);
@@ -552,6 +565,8 @@ ${sets}</div></section>`;
 <textarea class="code out-static" id="hout" readonly aria-label="نص الجلسة">${esc(r.text)}</textarea>
 <button type="button" class="btn" data-a="hcopy" data-id="${esc(r.id)}">انسخ النص</button>
 <div class="msg" id="hmsg" role="status"></div>
+<button type="button" class="btn2" data-a="hup" data-id="${esc(r.id)}">☁ ${r.up ? "ارفعها تاني" : "ارفع الجلسة"}</button>
+<div class="msg" id="humsg" role="status">${upLabel(r)}${r.upPath ? ` <span dir="ltr">(${esc(r.upPath)})</span>` : ""}</div>
 <button type="button" class="btn2 danger" data-a="hdel" data-id="${esc(r.id)}">امسح الجلسة دي من السجل</button></div>`;
   }
   function historyClick(b, a) {
@@ -559,6 +574,7 @@ ${sets}</div></section>`;
     const r = getHist().find(x => x.id === b.dataset.id);
     if (!r) return;
     if (a === "hcopy") { copyText(r.text, $("hout"), $("hmsg"), "اتنسخت."); return; }
+    if (a === "hup") { $("humsg").textContent = queueUpload(r); return; }
     if (a === "hdel") {
       if (!confirm("تمسح الجلسة دي من السجل؟ مش هترجع تاني.")) return;
       LS.set(K.hist, getHist().filter(x => x.id !== r.id));
@@ -640,10 +656,128 @@ ${sets}</div></section>`;
     return { ok: true, msg: "اتطبّق:\n" + changes.join("\n") + (problems.length ? "\n\nاتجاهلت:\n" + problems.join("\n") : "") + tail };
   }
 
+  /* ================= sync with the private gym-data repo (GitHub Contents API) ================= */
+  // sessions go to sessions/<date>-<day>.json; the coach's plan comes from plan/coach-plan.json
+  const SK = { cfg: "gym.sync", queue: "gym.upq", planSha: "gym.planSha", planMsg: "gym.planMsg" };
+  const PLAN_PATH = "plan/coach-plan.json";
+  function syncCfg() { return Object.assign({ owner: "mohamedmaher98", repo: "gym-data", token: "" }, LS.get(SK.cfg, {}) || {}); }
+  const syncReady = () => !!syncCfg().token;
+  const getQ = () => { const q = LS.get(SK.queue, []); return Array.isArray(q) ? q : []; };
+  const inQ = id => getQ().indexOf(id) >= 0;
+  function b64(s) { const by = new TextEncoder().encode(s); let bin = ""; for (let i = 0; i < by.length; i++) bin += String.fromCharCode(by[i]); return btoa(bin); }
+  function unb64(s) { const bin = atob(String(s).replace(/\s/g, "")); return new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))); }
+  function gh(method, path, body) {
+    const c = syncCfg();
+    const url = "https://api.github.com/repos/" + encodeURIComponent(c.owner) + "/" + encodeURIComponent(c.repo) + (path == null ? "" : "/contents/" + path);
+    const h = { Authorization: "Bearer " + c.token, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+    if (body) h["Content-Type"] = "application/json";
+    return fetch(url, { method, headers: h, body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
+  }
+  function ghErr(st) {
+    if (st === 401) return "الـ token غلط أو انتهى.";
+    if (st === 403) return "الـ token ملوش صلاحية Contents read/write على الريبو.";
+    if (st === 404) return "الريبو مش موجود، أو الـ token مش شايفه.";
+    return "GitHub رد بـ " + st + ".";
+  }
+
+  let toastT = null;
+  function toast(text, warn) {
+    let el = $("toast");
+    if (!el) { el = document.createElement("div"); el.id = "toast"; el.setAttribute("role", "status"); document.body.appendChild(el); }
+    el.textContent = text; el.className = "on" + (warn ? " warn" : "");
+    clearTimeout(toastT); toastT = setTimeout(() => { el.className = ""; }, 5000);
+  }
+
+  function enqueue(id) {
+    const q = getQ(); if (q.indexOf(id) < 0) q.push(id); LS.set(SK.queue, q);
+    flushQueue(true);
+  }
+  function queueUpload(rec) {
+    if (!rec) return "مقدرتش أحفظ الجلسة في السجل الأول.";
+    if (!syncReady()) return "حط الـ GitHub token في الإعدادات الأول. الجلسة محفوظة في السجل وتقدر ترفعها من هناك.";
+    enqueue(rec.id);
+    return navigator.onLine === false ? "مفيش نت دلوقتي. الجلسة في الطابور وهتترفع لوحدها أول ما النت يرجع." : "بترفع… لو النت قطع هتترفع لوحدها بعدين.";
+  }
+  function upLabel(r) { return r.up ? "☁ اترفعت " + dmy(isoOf(new Date(r.up))) : inQ(r.id) ? "⏳ مستنية تترفع" : ""; }
+  function sessionDoc(r) {
+    return JSON.stringify({ app: "gym-log", v: 1, id: r.id, date: r.date, day: r.day, name: r.name, week: r.week, block: r.block, done: r.done, total: r.total, minutes: r.minutes, shoulder: r.shoulder || null, rows: r.rows || null, text: r.text, uploadedAt: new Date().toISOString() }, null, 1);
+  }
+  // returns {ok, path} | {ok:false, status} ; throws on network errors
+  async function uploadRec(r) {
+    for (let n = 1; n <= 9; n++) {
+      const path = "sessions/" + r.date + "-" + r.day + (n > 1 ? "-" + n : "") + ".json";
+      const g = await gh("GET", path);
+      let sha;
+      if (g.status === 200) {
+        const j = await g.json();
+        let same = false; try { same = JSON.parse(unb64(j.content)).id === r.id; } catch (e) {}
+        if (!same) continue; // another session of the same day already has this name
+        sha = j.sha;
+      } else if (g.status !== 404) return { ok: false, status: g.status };
+      const p = await gh("PUT", path, { message: "session " + r.date + " " + r.name, content: b64(sessionDoc(r)), sha });
+      if (p.status === 200 || p.status === 201) return { ok: true, path };
+      return { ok: false, status: p.status };
+    }
+    return { ok: false, status: 409 };
+  }
+  let flushing = false, lastSyncErr = "";
+  async function flushQueue(loud) {
+    if (flushing || !syncReady() || !getQ().length || navigator.onLine === false) return;
+    flushing = true;
+    let sent = 0;
+    try {
+      for (const id of getQ()) {
+        const r = getHist().find(x => x.id === id);
+        if (r) {
+          let res;
+          try { res = await uploadRec(r); } catch (e) { lastSyncErr = "مفيش نت، الجلسة مستنية."; break; }
+          if (!res.ok) { lastSyncErr = ghErr(res.status); if (loud) toast("الرفع وقف: " + lastSyncErr, true); break; }
+          const h = getHist(), cur = h.find(x => x.id === id);
+          if (cur) { cur.up = Date.now(); cur.upPath = res.path; LS.set(K.hist, h); }
+          sent++; lastSyncErr = "";
+          toast("اترفعت جلسة " + r.name + " " + dmy(r.date) + " ✓");
+        }
+        LS.set(SK.queue, getQ().filter(x => x !== id));
+      }
+    } finally { flushing = false; }
+    if (sent) refreshSyncViews();
+  }
+  function refreshSyncViews() {
+    if (ROUTE === "history") route();
+    else if (ROUTE === "settings") { const el = $("syncSt"); if (el) el.textContent = syncStatus(); }
+  }
+
+  let planChecking = false, lastPlanCheck = 0;
+  async function checkPlan(force) {
+    if (planChecking || !syncReady() || navigator.onLine === false || !PLAN) return null;
+    if (!force && Date.now() - lastPlanCheck < 10 * 60 * 1000) return null;
+    planChecking = true; lastPlanCheck = Date.now();
+    try {
+      const g = await gh("GET", PLAN_PATH);
+      if (g.status === 404) return { ok: true, msg: "لسه مفيش " + PLAN_PATH + " في الريبو." };
+      if (g.status !== 200) return { ok: false, msg: ghErr(g.status) };
+      const j = await g.json();
+      if (j.sha === LS.get(SK.planSha, "")) return { ok: true, msg: "مفيش خطة جديدة." };
+      let txt; try { txt = unb64(j.content); } catch (e) { return { ok: false, msg: "مقدرتش أقرا ملف الخطة." }; }
+      const r = applyCoach(txt);
+      LS.set(SK.planSha, j.sha); // don't retry the same file over and over
+      LS.set(SK.planMsg, { at: Date.now(), ok: r.ok, msg: r.msg });
+      toast(r.ok ? "وصلت خطة جديدة ✓" : "وصلت خطة من الكوتش بس فيها مشكلة. شوف الإعدادات.", !r.ok);
+      if (r.ok && ROUTE === "home") renderHome();
+      return r;
+    } catch (e) { return { ok: false, msg: "مفيش نت." }; }
+    finally { planChecking = false; }
+  }
+  function syncStatus() {
+    const q = getQ().length;
+    return (syncReady() ? "متوصّل بـ " + syncCfg().owner + "/" + syncCfg().repo + "." : "لسه مفيش token.") +
+      (q ? " فيه " + q + " جلسة مستنية تترفع." : " مفيش جلسات مستنية.") + (lastSyncErr ? " " + lastSyncErr : "");
+  }
+
   /* ================= settings: backup ================= */
   function exportBackup() {
     const data = {};
-    LS.keys().forEach(k => { data[k] = LS.raw(k); });
+    LS.keys().forEach(k => { if (k !== SK.cfg) data[k] = LS.raw(k); }); // the token never goes into a backup file
     const payload = { app: "gym-log", v: 1, exportedAt: new Date().toISOString(), data };
     const txt = JSON.stringify(payload, null, 1);
     try {
@@ -662,9 +796,9 @@ ${sets}</div></section>`;
     const keys = Object.keys(p.data).filter(k => k.indexOf("gym.") === 0 && typeof p.data[k] === "string");
     let n = 0; try { n = (JSON.parse(p.data[K.hist] || "[]") || []).length; } catch (e) {}
     if (!confirm(`النسخة دي فيها ${n} جلسة (${p.exportedAt ? p.exportedAt.slice(0, 10) : "من غير تاريخ"}). هتمسح البيانات اللي على الموبايل دلوقتي وتحط دي مكانها. موافق؟`)) return { ok: false, msg: "اتلغى." };
-    LS.keys().forEach(k => LS.del(k));
+    LS.keys().forEach(k => { if (k !== SK.cfg) LS.del(k); });
     let fail = 0;
-    keys.forEach(k => { if (!LS.setRaw(k, p.data[k])) fail++; });
+    keys.filter(k => k !== SK.cfg).forEach(k => { if (!LS.setRaw(k, p.data[k])) fail++; });
     restSkip(); loadActive(); applyTheme();
     return fail ? { ok: false, msg: "اترجع جزء بس، " + fail + " مفتاح فشل." } : { ok: true, msg: "اترجعت النسخة: " + n + " جلسة." };
   }
@@ -697,6 +831,18 @@ ${sets}</div></section>`;
 <p>المفتاح الأول اسم اليوم (push / legs / pull)، وجواه كود التمرين أو اسمه بالإنجليزي. الحقول: <span dir="ltr">wt</span> الوزن، <span dir="ltr">reps</span> العدد (رقم أو مدى زي 10-12)، <span dir="ltr">sets</span>، <span dir="ltr">rest</span> بالثواني و<span dir="ltr">note</span> الملاحظة. الوزن دايماً بالكيلو، والتطبيق بيحوّله لبلطات لوحده. ولو حطيت رقم بس يبقى الوزن. وممكن كمان <span dir="ltr">blockStart</span> و <span dir="ltr">block</span> فوق خالص لبلوك جديد.</p>
 <pre class="code">${esc(COACH_EXAMPLE)}</pre>${idsTable()}</details>
 ${ovrN ? `<button type="button" class="btn2 danger" data-a="creset">رجّع الخطة الأصلية</button>` : ""}
+</div>
+<div class="card"><h2>المزامنة مع gym-data</h2>
+<p class="muted">الجلسات بتترفع على ريبو private، والخطة الجديدة بتنزل منه لوحدها لما التطبيق يتفتح وفيه نت. الـ token بيتحفظ على الموبايل ده بس، ومش بيدخل في النسخة الاحتياطية.</p>
+<label class="fld">صاحب الريبو<input id="sOwner" dir="ltr" autocomplete="off" spellcheck="false" value="${esc(syncCfg().owner)}"></label>
+<label class="fld">اسم الريبو<input id="sRepo" dir="ltr" autocomplete="off" spellcheck="false" value="${esc(syncCfg().repo)}"></label>
+<label class="fld">GitHub token (fine-grained، Contents read/write على gym-data بس)<input id="sToken" type="password" dir="ltr" autocomplete="off" spellcheck="false" placeholder="${syncReady() ? "محفوظ — اكتب واحد جديد عشان تغيّره" : "github_pat_…"}"></label>
+<button type="button" class="btn" data-a="ssave">احفظ وجرّب الاتصال</button>
+<button type="button" class="btn2" data-a="spull">اسحب خطة الكوتش دلوقتي</button>
+<button type="button" class="btn2" data-a="sflush">ارفع الجلسات المستنية دلوقتي</button>
+${syncReady() ? `<button type="button" class="btn2 danger" data-a="sforget">امسح الـ token من الموبايل</button>` : ""}
+<p class="muted" id="syncSt">${esc(syncStatus())}</p>
+<pre class="code msg" id="smsg" role="status"${(LS.get(SK.planMsg, null) ? "" : " hidden")}>${(() => { const m = LS.get(SK.planMsg, null); return m ? esc("آخر خطة وصلت (" + dmy(isoOf(new Date(m.at))) + "):\n" + m.msg) : ""; })()}</pre>
 </div>
 <div class="card"><h2>نسخة احتياطية</h2>
 <p class="muted">كل البيانات على الموبايل ده بس. صدّر نسخة كل فترة واحتفظ بيها.</p>
@@ -733,6 +879,35 @@ ${ovrN ? `<button type="button" class="btn2 danger" data-a="creset">رجّع ا�
       const o = LS.get(K.ovr, {}) || {}; delete o.days; LS.set(K.ovr, o);
       if (A && !A.touched) { A.plan = resolveDay(A.day); saveA(); }
       renderSettings(); return;
+    }
+    if (a === "ssave") {
+      const c = syncCfg(), tok = $("sToken").value.trim();
+      c.owner = $("sOwner").value.trim() || c.owner; c.repo = $("sRepo").value.trim() || c.repo;
+      if (tok) c.token = tok;
+      LS.set(SK.cfg, c);
+      if (!c.token) { showMsg($("smsg"), { ok: false, msg: "اتحفظ، بس لسه مفيش token." }); return; }
+      showMsg($("smsg"), { ok: true, msg: "بجرّب…" });
+      let res;
+      try {
+        const g = await gh("GET", null);
+        if (g.status !== 200) res = { ok: false, msg: ghErr(g.status) };
+        else { const j = await g.json(); res = { ok: true, msg: "تمام، شايف " + j.full_name + (j.private ? " (private)" : " — خلي بالك: الريبو ده public!") + "." }; }
+      } catch (e) { res = { ok: false, msg: "مفيش نت، أو GitHub مش بيرد." }; }
+      renderSettings(); showMsg($("smsg"), res);
+      if (res.ok) { flushQueue(true); checkPlan(true); }
+      return;
+    }
+    if (a === "spull") {
+      if (!syncReady()) { showMsg($("smsg"), { ok: false, msg: "حط الـ token الأول." }); return; }
+      showMsg($("smsg"), { ok: true, msg: "بدوّر على خطة جديدة…" });
+      const r = await checkPlan(true);
+      showMsg($("smsg"), r || { ok: false, msg: "فيه سحب شغال دلوقتي، جرّب كمان شوية." });
+      return;
+    }
+    if (a === "sflush") { await flushQueue(true); const el = $("syncSt"); if (el) el.textContent = syncStatus(); return; }
+    if (a === "sforget") {
+      if (!confirm("تمسح الـ token من الموبايل؟ الرفع والسحب هيقفوا لحد ما تحطه تاني.")) return;
+      const c = syncCfg(); c.token = ""; LS.set(SK.cfg, c); renderSettings(); return;
     }
     if (a === "bexp") { showMsg($("bmsg"), exportBackup()); return; }
     if (a === "bimp") { $("bfile").click(); return; }
@@ -789,7 +964,9 @@ ${ovrN ? `<button type="button" class="btn2 danger" data-a="creset">رجّع ا�
     if (A && A.restEnd) { if (!restTick) runTick(); else drawRest(); }
     tickClock();
     syncWake(); // the browser drops the wake lock when the app leaves the screen
+    flushQueue(false); checkPlan(false);
   });
+  window.addEventListener("online", () => { flushQueue(true); checkPlan(true); });
 
   /* ================= boot ================= */
   applyTheme();
@@ -802,6 +979,8 @@ ${ovrN ? `<button type="button" class="btn2 danger" data-a="creset">رجّع ا�
       route();
       if (A && A.restEnd) { if (A.restEnd > Date.now()) runTick(); else { A.restEnd = 0; saveA(); } }
       setInterval(tickClock, 1000);
+      flushQueue(false); checkPlan(true);
+      setInterval(() => { if (getQ().length) flushQueue(false); }, 60000); // the online event is not always reliable
     })
     .catch(err => {
       topSimple("سجل الجيم");

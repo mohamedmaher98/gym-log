@@ -140,3 +140,11 @@ textarea.code{min-height:150px;resize:vertical}
 /* hint under each feel button */
 .fl button{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:4px 2px;line-height:1.25}
 .fl button small{display:block;font-size:.62rem;color:var(--muted);font-weight:400}
+
+/* sync: toast + settings fields */
+#toast{position:fixed;left:50%;bottom:84px;transform:translate(-50%,20px);max-width:92vw;padding:10px 16px;border-radius:10px;background:var(--goSoft);border:1px solid var(--go);color:var(--ink);font-weight:700;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;z-index:50;text-align:center}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+#toast.warn{background:var(--warnSoft);border-color:var(--warn)}
+.fld{display:block;margin:8px 0;font-size:.85rem;color:var(--muted)}
+.fld input{display:block;width:100%;margin-top:4px;padding:9px;font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:8px}
+.btn2.up{display:block;width:100%;margin-top:10px}
