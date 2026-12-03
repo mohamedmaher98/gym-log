@@ -1,6 +1,6 @@
 /* Service worker: cache-first for everything. Bump VERSION on every release
    so the old cache is dropped and phones pick up the new files. */
-const VERSION = "1.0.3";
+const VERSION = "1.0.4";
 const CACHE = "gym-log-" + VERSION;
 const ASSETS = [
   "./",

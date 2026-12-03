@@ -3,7 +3,7 @@
   "blockStart": "2026-10-24",
   "blockWeeks": 12,
   "block": 1,
-  "rotation": ["push", "legs", "pull", "rest"],
+  "rotation": ["push", "pull", "legs", "rest"],
   "days": {
     "push": {
       "name": "Push",

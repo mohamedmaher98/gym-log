@@ -148,3 +148,17 @@ textarea.code{min-height:150px;resize:vertical}
 .fld{display:block;margin:8px 0;font-size:.85rem;color:var(--muted)}
 .fld input{display:block;width:100%;margin-top:4px;padding:9px;font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:8px}
 .btn2.up{display:block;width:100%;margin-top:10px}
+
+/* home: tracking timeline */
+.tl{list-style:none;margin:8px 0 0;padding:0}
+.tl li{display:flex;align-items:center;gap:8px;padding:7px 4px;border-top:1px solid var(--line)}
+.tl li:first-child{border-top:0}
+.tl .dw{width:96px;flex:none}
+.tl .dw small{color:var(--muted);font-variant-numeric:tabular-nums}
+.tl .nm{flex:1;text-align:right;font-weight:700}
+.tl .mk{width:20px;text-align:center;flex:none}
+.tl li.did .mk{color:var(--go);font-weight:700}
+.tl li.off .nm,.tl li.off .mk{color:var(--muted);font-weight:400}
+.tl li.now{background:var(--steelSoft);border-radius:8px;border-top-color:transparent}
+.tl li.fut{color:var(--muted)}
+.tl li.fut .nm{font-weight:400}

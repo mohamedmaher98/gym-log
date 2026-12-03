@@ -119,21 +119,50 @@
     h.push(rec);
     return LS.set(K.hist, h);
   }
-  // The day in the rotation comes from the last finished session, not from the calendar.
-  function nextDay() {
-    const r = PLAN.rotation, h = sortedHist();
+  // The next day comes from the last finished session, not from the calendar.
+  // Any calendar day without a session counts as rest. If a rest day already happened inside the
+  // current cycle (e.g. Push, skipped day, Pull, Legs), the planned rest after Legs is skipped.
+  const DAY_MS = 86400000;
+  function isoAdd(iso, n) { const t = new Date((dayNum(iso) + n) * DAY_MS); return t.getUTCFullYear() + "-" + pad(t.getUTCMonth() + 1) + "-" + pad(t.getUTCDate()); }
+  const nextDay = () => nextDayOf(sortedHist(), todayISO());
+  function nextDayOf(h, today) {
+    const r = PLAN.rotation;
+    const ri = r.indexOf("rest");
     const firstTrain = r.find(k => k !== "rest");
+    const cycleStart = ri >= 0 ? r[(ri + 1) % r.length] : firstTrain;
     if (!h.length) return { key: firstTrain };
     const last = h[h.length - 1];
-    let i = r.indexOf(last.day);
+    const i = r.indexOf(last.day);
     if (i < 0) return { key: firstTrain, last };
-    let k = r[(i + 1) % r.length];
-    if (k === "rest") {
-      const gap = dayDiff(last.date, todayISO());
-      if (gap >= 2) k = r[(r.indexOf("rest") + 1) % r.length]; // the rest day already passed
-      else return { key: "rest", after: r[(r.indexOf("rest") + 1) % r.length], tomorrow: gap <= 0, last };
+    const k = r[(i + 1) % r.length];
+    if (k !== "rest") return { key: k, last };
+    // last session is the one before rest: was a rest day already taken in this cycle?
+    const dates = new Set(h.map(x => x.date));
+    const starts = h.filter(x => x.day === cycleStart && dayNum(x.date) <= dayNum(last.date));
+    const from = starts.length ? starts[starts.length - 1].date : h[0].date;
+    let taken = false;
+    for (let d = isoAdd(from, 1); dayNum(d) < dayNum(last.date); d = isoAdd(d, 1)) if (!dates.has(d)) { taken = true; break; }
+    const gap = dayDiff(last.date, today);
+    if (taken || gap >= 2) return { key: cycleStart, last, restTaken: taken };
+    return { key: "rest", after: cycleStart, tomorrow: gap <= 0, last };
+  }
+  const DOW = ["الحد", "الاتنين", "التلات", "الأربع", "الخميس", "الجمعة", "السبت"];
+  const dayName = key => key === "rest" ? "راحة" : (PLAN.days[key] ? PLAN.days[key].name : key);
+  // 7 days back, today, 3 days ahead; the days ahead assume he trains whenever a session is due
+  function timeline() {
+    const today = todayISO(), h = sortedHist(), out = [];
+    for (let n = -7; n <= 3; n++) {
+      const d = isoAdd(today, n), dow = DOW[new Date(dayNum(d) * DAY_MS).getUTCDay()];
+      out.push({ d, dow, n, done: h.filter(x => x.date === d) });
     }
-    return { key: k, last };
+    const sim = h.slice();
+    for (let j = 7; j < out.length; j++) {
+      if (j === 7 && out[j].done.length) continue;
+      const k = nextDayOf(sim, out[j].d).key;
+      out[j].plan = k;
+      if (k !== "rest") sim.push({ date: out[j].d, day: k });
+    }
+    return out;
   }
 
   /* ================= active session ================= */
@@ -214,7 +243,7 @@
   function capClock() {
     stopClock();
     const first = !A.capped; A.capped = true; saveA();
-    if (first) setTimeout(() => alert("ساعة الجلسة وقفت لوحدها عند 3 ساعات. شكلك نسيت تنسخ الجلسة أو تعلّم آخر مجموعة."), 0);
+    if (first) setTimeout(() => alert("ساعة الجلسة وقفت لوحدها عند 3 ساعات. شكلك نسيت تدوس «خلّصت» أو تعلّم آخر مجموعة."), 0);
   }
   function tickClock() {
     if (A && A.start && !A.end && Date.now() - A.start > CLOCK_CAP) capClock();
@@ -269,12 +298,9 @@ ${sets}</div></section>`;
 <b>الكتف وجعك النهارده؟</b>
 <div class="sh" id="shoulder"><button type="button" data-a="sh" data-v="no" aria-pressed="false">لأ</button><button type="button" data-a="sh" data-v="yes" aria-pressed="false">أيوه</button></div>
 </section>
-<button type="button" class="copy" id="copy" data-a="finish">خلّصت — انسخ الجلسة</button>
-<textarea id="out" readonly aria-label="نص الجلسة"></textarea>
+<button type="button" class="copy" id="copy" data-a="finish">خلّصت — احفظ وارفع الجلسة</button>
 <div id="msg" role="status"></div>
-<button type="button" class="btn2 up" data-a="upload">☁ ارفع الجلسة</button>
-<div class="msg" id="umsg" role="status"></div>
-<button type="button" class="reset" data-a="reset">امسح كل اللي سجّلته</button>
+<button type="button" class="btn2 danger up" data-a="cancel">الغي الجلسة</button>
 <p class="credit">صور التمارين © Gym visual (gymvisual.com)، من مكتبة hasaneyldrm/exercises-dataset على GitHub</p>`;
     renderShoulder();
     progress();
@@ -305,23 +331,15 @@ ${sets}</div></section>`;
     for (let j = i + 1; j < x.sets; j++) { const s = A.st[sk(x.id, j)]; if (s && s.f) break; if (s) s.w = w; }
   }
 
-  async function copyText(text, out, msg, okMsg) {
-    out.value = text; out.style.display = "block";
-    let ok = false;
-    try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
-      try { out.focus(); out.select(); ok = document.execCommand("copy"); } catch (e2) { ok = false; }
-    }
-    if (ok) { msg.className = msg.className.replace(/\bwarn\b/, "").trim(); msg.textContent = okMsg; }
-    else { out.select(); msg.className = (msg.className + " warn").trim(); msg.textContent = "النسخ التلقائي مش شغال. علّم على النص اللي تحت وانسخه بإيدك."; }
-  }
   function finishSession() {
     if (!A.touched && doneAll() === 0 && !confirm("مفيش ولا حاجة متعلّمة. تحفظ الجلسة فاضية في السجل؟")) return;
     const rec = commitActive();
     tickClock(); syncWake();
     const miss = totalSets() - doneAll();
     const msg = $("msg");
-    if (!rec) { msg.className = "warn"; msg.textContent = "مقدرتش أحفظ في السجل (مساحة الموبايل؟). انسخ النص ده واحتفظ بيه."; }
-    copyText(buildText(), $("out"), msg, (miss ? `اتنسخت واتحفظت في السجل، بس فيه ${miss} مجموعة ناقصة.` : "اتنسخت واتحفظت في السجل. ابعتها للكوتش."));
+    if (!rec) { msg.className = "warn"; msg.textContent = "مقدرتش أحفظ في السجل (مساحة الموبايل؟)."; return; }
+    msg.className = "";
+    msg.textContent = "اتحفظت في السجل" + (miss ? `، بس فيه ${miss} مجموعة ناقصة` : "") + ". " + queueUpload(rec);
   }
 
   function sessionClick(b, a) {
@@ -338,18 +356,7 @@ ${sets}</div></section>`;
     if (a === "zoom") { b.classList.toggle("big"); b.parentElement.classList.toggle("zoom"); return; }
     if (a === "sh") { A.st.shoulder = b.dataset.v; touch(); saveA(); renderShoulder(); tickClock(); return; }
     if (a === "finish") { finishSession(); return; }
-    if (a === "upload") {
-      if (!A.touched && doneAll() === 0) { $("umsg").textContent = "مفيش حاجة متسجّلة لسه."; return; }
-      const rec = (A.finished && A.hid && getHist().some(r => r.id === A.hid)) ? getHist().find(r => r.id === A.hid) : commitActive();
-      tickClock(); syncWake();
-      $("umsg").textContent = queueUpload(rec);
-      return;
-    }
-    if (a === "reset") {
-      if (!confirm("تمسح كل اللي سجّلته في الجلسة دي؟ (السجل نفسه مش هيتمسح)")) return;
-      restSkip();
-      A = newActive(A.day); saveA(); renderSession(); syncWake(); return;
-    }
+    if (a === "cancel") { cancelSession(); return; }
     const row = b.closest(".set"); if (!row) return;
     const id = row.dataset.ex, i = +row.dataset.i, x = exList().find(e => e.id === id);
     if (!x) return;
@@ -509,7 +516,7 @@ ${sets}</div></section>`;
     const open = A && A.touched && !A.finished;
     let html = "";
     if (open) {
-      html += `<div class="card"><h2>فيه جلسة لسه مفتوحة</h2><p class="muted" dir="rtl">${esc(A.plan.name)} — ${doneAll()}/${totalSets()} مجموعة${A.d0 ? " — " + dmy(A.d0) : ""}</p><button type="button" class="btn" data-a="resume">كمّل الجلسة</button></div>`;
+      html += `<div class="card"><h2>فيه جلسة لسه مفتوحة</h2><p class="muted" dir="rtl">${esc(A.plan.name)} — ${doneAll()}/${totalSets()} مجموعة${A.d0 ? " — " + dmy(A.d0) : ""}</p><button type="button" class="btn" data-a="resume">كمّل الجلسة</button><button type="button" class="btn2 danger" data-a="cancel">الغي الجلسة</button></div>`;
     }
     const lastToday = nx.last && nx.last.date === today;
     if (nx.key === "rest") {
@@ -520,10 +527,16 @@ ${sets}</div></section>`;
       const d = PLAN.days[nx.key], r = resolveDay(nx.key);
       const exN = r.items.filter(x => x.type !== "step");
       const sets = exN.reduce((a, x) => a + x.sets, 0);
-      html += `<div class="card today"><div class="lbl">${lastToday ? "خلّصت " + esc(nx.last.name) + " النهارده. الجلسة الجاية:" : "النهارده عليه الدور"}</div><div class="big">${esc(d.name)}</div><div class="sub">${esc(d.ar)}</div><div class="sub">${exN.length} تمارين · ${sets} مجموعة · الأسبوع ${wi.week} | Block ${wi.block}</div>
+      html += `<div class="card today"><div class="lbl">${lastToday ? "خلّصت " + esc(nx.last.name) + " النهارده. الجلسة الجاية:" : "النهارده عليه الدور"}</div>${nx.restTaken ? `<div class="sub">ريّحت يوم في اللفة دي، فمفيش راحة بعد ${esc(nx.last.name)}.</div>` : ""}<div class="big">${esc(d.name)}</div><div class="sub">${esc(d.ar)}</div><div class="sub">${exN.length} تمارين · ${sets} مجموعة · الأسبوع ${wi.week} | Block ${wi.block}</div>
       ${open && A.day === nx.key ? "" : `<button type="button" class="btn" data-a="start" data-d="${nx.key}">ابدأ جلسة ${esc(d.name)}</button>`}
       <button type="button" class="btn2" data-a="pick">اختار يوم تاني</button></div>`;
     }
+    html += `<div class="card"><h2>المتابعة</h2><p class="muted">الترتيب: ${PLAN.rotation.map(dayName).join(" ← ")}. أي يوم مالعبتش فيه بيتحسب راحة.</p><ol class="tl">${timeline().map(t => {
+      const lbl = t.done.length ? t.done.map(x => esc(x.name)).join(" + ") : t.plan ? esc(dayName(t.plan)) : "راحة";
+      const cls = t.n === 0 ? "now" : t.n > 0 ? "fut" : t.done.length ? "did" : "off";
+      const mark = t.done.length ? "✓" : t.n < 0 ? "—" : t.n === 0 ? "◀" : "";
+      return `<li class="${cls}"><span class="dw">${t.n === 0 ? "النهارده" : t.dow} <small>${dmy(t.d).slice(0, 5)}</small></span><span class="nm" dir="ltr">${lbl}</span><span class="mk">${mark}</span></li>`;
+    }).join("")}</ol></div>`;
     const keys = PLAN.rotation.filter(k => k !== "rest");
     html += `<div class="card" id="pickCard"${showPick ? "" : " hidden"}><h2>اختار اليوم بإيدك</h2><p class="muted">اللفة هتكمّل من اليوم اللي هتختاره.</p><div class="pick">${keys.map(k => `<button type="button" data-a="start" data-d="${k}" class="${k === nx.key ? "next" : ""}">${esc(PLAN.days[k].name)}</button>`).join("")}</div></div>`;
     const h = sortedHist();
@@ -532,6 +545,19 @@ ${sets}</div></section>`;
       html += `<div class="card"><h2>آخر جلسة</h2><p><b dir="ltr">${esc(l.name)}</b> — ${dmy(l.date)} — ${l.done}/${l.total} مجموعة — ${l.minutes} دقيقة</p><a class="btn2" href="#history/${esc(l.id)}">افتحها</a></div>`;
     }
     $("view").innerHTML = html;
+  }
+  // throw the open session away: nothing goes to the history or to gym-data
+  function cancelSession() {
+    if (!A) return;
+    if (!confirm(`تلغي جلسة ${A.plan.name}؟ كل اللي سجّلته فيها هيتمسح ومش هيتحفظ.`)) return;
+    restSkip();
+    if (A.hid) {
+      LS.set(K.hist, getHist().filter(x => x.id !== A.hid));
+      LS.set(SK.queue, getQ().filter(x => x !== A.hid));
+    }
+    A = null; LS.del(K.active);
+    syncWake();
+    if (location.hash === "#home" || !location.hash) route(); else location.hash = "#home";
   }
   function startDay(key) {
     if (A && A.touched && !A.finished) {
@@ -546,6 +572,7 @@ ${sets}</div></section>`;
   }
   function homeClick(b, a) {
     if (a === "resume") { location.hash = "#session"; return; }
+    if (a === "cancel") { cancelSession(); return; }
     if (a === "start") { startDay(b.dataset.d); return; }
     if (a === "pick") { showPick = !showPick; const c = $("pickCard"); if (c) { c.hidden = !showPick; if (showPick) c.scrollIntoView({ block: "nearest" }); } }
   }
@@ -554,7 +581,7 @@ ${sets}</div></section>`;
   function renderHistory() {
     topSimple("السجل");
     const h = sortedHist().reverse();
-    if (!h.length) { $("view").innerHTML = `<div class="empty">لسه مفيش جلسات خلصت.<br>لما تدوس "خلّصت — انسخ الجلسة" هتظهر هنا.</div>`; return; }
+    if (!h.length) { $("view").innerHTML = `<div class="empty">لسه مفيش جلسات خلصت.<br>لما تدوس "خلّصت — احفظ وارفع الجلسة" هتظهر هنا.</div>`; return; }
     $("view").innerHTML = h.map(r => `<button type="button" class="hl" data-a="hopen" data-id="${esc(r.id)}"><div class="r1"><b>${esc(r.name)}</b><span class="muted">${dmy(r.date)}</span></div><div class="r1"><span class="muted">الأسبوع ${r.week} | Block ${r.block} · ${r.minutes} دقيقة</span><span class="${r.done === r.total ? "ok" : "part"}">${r.done}/${r.total}</span></div>${upLabel(r) ? `<div class="r1"><span class="muted">${upLabel(r)}</span></div>` : ""}</button>`).join("");
   }
   function renderHistDetail(id) {
@@ -563,8 +590,6 @@ ${sets}</div></section>`;
     topBack(r.name + " — " + dmy(r.date), "#history");
     $("view").innerHTML = `<div class="card"><p class="muted">الأسبوع ${r.week} | Block ${r.block} · ${r.done}/${r.total} مجموعة · ${r.minutes} دقيقة</p>
 <textarea class="code out-static" id="hout" readonly aria-label="نص الجلسة">${esc(r.text)}</textarea>
-<button type="button" class="btn" data-a="hcopy" data-id="${esc(r.id)}">انسخ النص</button>
-<div class="msg" id="hmsg" role="status"></div>
 <button type="button" class="btn2" data-a="hup" data-id="${esc(r.id)}">☁ ${r.up ? "ارفعها تاني" : "ارفع الجلسة"}</button>
 <div class="msg" id="humsg" role="status">${upLabel(r)}${r.upPath ? ` <span dir="ltr">(${esc(r.upPath)})</span>` : ""}</div>
 <button type="button" class="btn2 danger" data-a="hdel" data-id="${esc(r.id)}">امسح الجلسة دي من السجل</button></div>`;
@@ -573,7 +598,6 @@ ${sets}</div></section>`;
     if (a === "hopen") { location.hash = "#history/" + b.dataset.id; return; }
     const r = getHist().find(x => x.id === b.dataset.id);
     if (!r) return;
-    if (a === "hcopy") { copyText(r.text, $("hout"), $("hmsg"), "اتنسخت."); return; }
     if (a === "hup") { $("humsg").textContent = queueUpload(r); return; }
     if (a === "hdel") {
       if (!confirm("تمسح الجلسة دي من السجل؟ مش هترجع تاني.")) return;
@@ -809,29 +833,11 @@ ${sets}</div></section>`;
     if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
     else document.documentElement.removeAttribute("data-theme");
   }
-  function idsTable() {
-    return Object.keys(PLAN.days).map(k => {
-      const d = resolveDay(k);
-      return `<p><b dir="ltr">${esc(d.name)}</b> <span class="muted" dir="ltr">("${k}")</span></p><table class="ids"><tr><th>id</th><th>name</th><th>kg</th><th>reps</th><th>sets</th></tr>${d.items.filter(x => x.type !== "step").map(x => `<tr><td>${esc(x.id)}</td><td>${esc(x.name)}</td><td>${esc(x.bw ? "-" : x.wt)}</td><td>${esc(x.reps)}</td><td>${x.sets}</td></tr>`).join("")}</table>`;
-    }).join("");
-  }
-  const COACH_EXAMPLE = '{\n  "pull": {\n    "csr": { "wt": 40 },\n    "Seated Cable Row": { "wt": 65, "reps": "10-12" }\n  },\n  "push": {\n    "pcp": 50,\n    "lr": { "wt": 6, "note": "..." }\n  }\n}';
   function renderSettings() {
     topSimple("الإعدادات");
     const theme = LS.get(K.theme, "auto");
     const ovrN = Object.values(((LS.get(K.ovr, {}) || {}).days) || {}).reduce((a, d) => a + Object.keys(d || {}).length, 0);
     $("view").innerHTML = `
-<div class="card"><h2>خطة الكوتش</h2>
-<p class="muted">الصق الـ JSON اللي بيبعته الكوتش، وهو يحدّث الأوزان المقترحة والعدات. ${ovrN ? "متعدّل دلوقتي: " + ovrN + " تمرين." : "لسه شغال بالخطة الأصلية."}</p>
-<button type="button" class="btn" data-a="cpaste">لصق خطة الكوتش</button>
-<textarea class="code" id="coachIn" placeholder='{"pull":{"csr":{"wt":40}}}' aria-label="JSON خطة الكوتش" spellcheck="false"></textarea>
-<button type="button" class="btn2" data-a="capply">طبّق اللي في الخانة</button>
-<pre class="code msg" id="cmsg" role="status" hidden></pre>
-<details><summary>شكل الـ JSON وأكواد التمارين</summary>
-<p>المفتاح الأول اسم اليوم (push / legs / pull)، وجواه كود التمرين أو اسمه بالإنجليزي. الحقول: <span dir="ltr">wt</span> الوزن، <span dir="ltr">reps</span> العدد (رقم أو مدى زي 10-12)، <span dir="ltr">sets</span>، <span dir="ltr">rest</span> بالثواني و<span dir="ltr">note</span> الملاحظة. الوزن دايماً بالكيلو، والتطبيق بيحوّله لبلطات لوحده. ولو حطيت رقم بس يبقى الوزن. وممكن كمان <span dir="ltr">blockStart</span> و <span dir="ltr">block</span> فوق خالص لبلوك جديد.</p>
-<pre class="code">${esc(COACH_EXAMPLE)}</pre>${idsTable()}</details>
-${ovrN ? `<button type="button" class="btn2 danger" data-a="creset">رجّع الخطة الأصلية</button>` : ""}
-</div>
 <div class="card"><h2>المزامنة مع gym-data</h2>
 <p class="muted">الجلسات بتترفع على ريبو private، والخطة الجديدة بتنزل منه لوحدها لما التطبيق يتفتح وفيه نت. الـ token بيتحفظ على الموبايل ده بس، ومش بيدخل في النسخة الاحتياطية.</p>
 <label class="fld">صاحب الريبو<input id="sOwner" dir="ltr" autocomplete="off" spellcheck="false" value="${esc(syncCfg().owner)}"></label>
@@ -840,6 +846,7 @@ ${ovrN ? `<button type="button" class="btn2 danger" data-a="creset">رجّع ا�
 <button type="button" class="btn" data-a="ssave">احفظ وجرّب الاتصال</button>
 <button type="button" class="btn2" data-a="spull">اسحب خطة الكوتش دلوقتي</button>
 <button type="button" class="btn2" data-a="sflush">ارفع الجلسات المستنية دلوقتي</button>
+${ovrN ? `<button type="button" class="btn2 danger" data-a="creset">رجّع الخطة الأصلية (${ovrN} تمرين متعدّل)</button>` : ""}
 ${syncReady() ? `<button type="button" class="btn2 danger" data-a="sforget">امسح الـ token من الموبايل</button>` : ""}
 <p class="muted" id="syncSt">${esc(syncStatus())}</p>
 <pre class="code msg" id="smsg" role="status"${(LS.get(SK.planMsg, null) ? "" : " hidden")}>${(() => { const m = LS.get(SK.planMsg, null); return m ? esc("آخر خطة وصلت (" + dmy(isoOf(new Date(m.at))) + "):\n" + m.msg) : ""; })()}</pre>
@@ -865,15 +872,6 @@ ${syncReady() ? `<button type="button" class="btn2 danger" data-a="sforget">ام
   }
   function showMsg(el, r) { el.hidden = false; el.textContent = r.msg; el.className = el.className.replace(/\bwarn\b/, "").trim() + (r.ok ? "" : " warn"); }
   async function settingsClick(b, a) {
-    if (a === "cpaste") {
-      const ta = $("coachIn");
-      let txt = "";
-      try { txt = await navigator.clipboard.readText(); } catch (e) { txt = ""; }
-      if (txt && txt.trim()) { ta.value = txt; showMsg($("cmsg"), applyCoach(txt)); }
-      else { ta.focus(); showMsg($("cmsg"), { ok: false, msg: "مقدرتش أقرا الحافظة. الصق الـ JSON في الخانة بإيدك ودوس \"طبّق\"." }); }
-      return;
-    }
-    if (a === "capply") { showMsg($("cmsg"), applyCoach($("coachIn").value)); return; }
     if (a === "creset") {
       if (!confirm("ترجع كل الأوزان والعدات للخطة الأصلية؟")) return;
       const o = LS.get(K.ovr, {}) || {}; delete o.days; LS.set(K.ovr, o);
