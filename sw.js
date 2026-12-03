@@ -1,6 +1,6 @@
 /* Service worker: cache-first for everything. Bump VERSION on every release
    so the old cache is dropped and phones pick up the new files. */
-const VERSION = "1.0.4";
+const VERSION = "1.0.5";
 const CACHE = "gym-log-" + VERSION;
 const ASSETS = [
   "./",
@@ -9,6 +9,8 @@ const ASSETS = [
   "app.js",
   "manifest.json",
   "data/plan.json",
+  "icons/logo.svg",
+  "fonts/ReadexPro.ttf",
   "icons/icon-192.png",
   "icons/icon-512.png",
   "icons/icon-maskable-192.png",

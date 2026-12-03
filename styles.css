@@ -174,3 +174,11 @@ textarea.code{min-height:150px;resize:vertical}
 
 button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid var(--steel);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* session: expected finish time */
+.eta{max-width:560px;margin:6px auto 0;font-size:.8rem;color:var(--muted);font-variant-numeric:tabular-nums}
+/* incline walk rows */
+.cvr{display:flex;align-items:center;gap:10px;margin-top:6px}
+.cvr>span{width:96px;flex:none;color:var(--muted);font-size:.85rem}
+.cvr .wst{flex:1;padding:4px 0}
+.cvr .wst .wv{border-style:solid}

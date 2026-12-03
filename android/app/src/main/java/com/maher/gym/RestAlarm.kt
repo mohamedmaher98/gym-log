@@ -20,7 +20,7 @@ class RestAlarm : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         vibrate(ctx)
         // in the foreground the page beeps by itself; outside it, show a loud notification
-        if (!MainActivity.visible) notify(ctx)
+        if (!MainActivity.visible) notify(ctx, intent.getStringExtra("t") ?: "خلصت الراحة", intent.getStringExtra("b") ?: "يلا المجموعة الجاية")
     }
 
     companion object {
@@ -28,14 +28,14 @@ class RestAlarm : BroadcastReceiver() {
         private const val NOTIF_ID = 7
         private val PATTERN = longArrayOf(0, 400, 150, 400, 150, 400, 600, 400, 150, 400, 150, 400)
 
-        private fun pi(ctx: Context) = PendingIntent.getBroadcast(
-            ctx, 1, Intent(ctx, RestAlarm::class.java),
+        private fun pi(ctx: Context, title: String? = null, body: String? = null) = PendingIntent.getBroadcast(
+            ctx, 1, Intent(ctx, RestAlarm::class.java).putExtra("t", title).putExtra("b", body),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        fun schedule(ctx: Context, at: Long) {
+        fun schedule(ctx: Context, at: Long, title: String? = null, body: String? = null) {
             val am = ctx.getSystemService(AlarmManager::class.java)
-            val p = pi(ctx)
+            val p = pi(ctx, title, body)
             if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, p) // inexact fallback
             } else {
@@ -71,7 +71,7 @@ class RestAlarm : BroadcastReceiver() {
             v.vibrate(VibrationEffect.createWaveform(PATTERN, -1))
         }
 
-        private fun notify(ctx: Context) {
+        private fun notify(ctx: Context, title: String, body: String) {
             ensureChannel(ctx)
             val open = PendingIntent.getActivity(
                 ctx, 2, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -79,8 +79,8 @@ class RestAlarm : BroadcastReceiver() {
             )
             val n = Notification.Builder(ctx, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle("خلصت الراحة")
-                .setContentText("يلا المجموعة الجاية")
+                .setContentTitle(title)
+                .setContentText(body)
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setContentIntent(open)
                 .setAutoCancel(true)

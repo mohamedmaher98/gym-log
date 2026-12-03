@@ -97,6 +97,10 @@ class MainActivity : Activity() {
             val at = epochMs.toLongOrNull() ?: return
             if (at > System.currentTimeMillis()) RestAlarm.schedule(this@MainActivity, at)
         }
+        @JavascriptInterface fun alarm(epochMs: String, title: String, body: String) {
+            val at = epochMs.toLongOrNull() ?: return
+            if (at > System.currentTimeMillis()) RestAlarm.schedule(this@MainActivity, at, title, body)
+        }
         @JavascriptInterface fun restCancel() { RestAlarm.cancel(this@MainActivity) }
 
         @JavascriptInterface fun notifGranted(): Boolean =
