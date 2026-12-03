@@ -17,7 +17,45 @@
 
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const FEEL = [["light", "خفيف"], ["on target", "مظبوط"], ["heavy", "تقيل"]];
+  const FEEL = [["light", "خفيف", "فاضلي 3 عدات أو أكتر"], ["on target", "مظبوط", "فاضلي عدتين"], ["heavy", "تقيل", "فاضلي عدة أو أقل أو التكنيك باظ"]];
+  const CLOCK_CAP = 3 * 3600 * 1000;   // the session clock stops by itself after 3 hours
+  const WALK_MS = 5 * 60 * 1000;       // the walk before the clock starts counts as 5 minutes
+
+  /* ================= weight kinds: plates / dumbbells / bar ================= */
+  const PLATE_IDS = ["lat", "scrow", "fp", "tp", "ohe", "pcp", "pd", "rdf", "le", "lc", "abd"]; // 1 plate = 5 kg
+  const DB_IDS = ["idc", "hc", "idp", "lr"];
+  const BAR_IDS = ["csr", "lp", "pc", "scr", "ht"]; // loaded with plates, counted in kg
+  const DB_LADDER = [5, 7.5, 10, 12.5, 15, 17.5, 20, 25, 30, 35, 40]; // then +5 each step
+  function wKind(x) {
+    if (x.bw) return "bw";
+    if (PLATE_IDS.indexOf(x.id) >= 0) return "plate";
+    if (DB_IDS.indexOf(x.id) >= 0) return "db";
+    if (BAR_IDS.indexOf(x.id) >= 0) return "bar";
+    return "kg";
+  }
+  function stepW(x, w, dir) {
+    const n = Number(w), E = 1e-9;
+    if (isNaN(n)) return String(x.wt);
+    if (wKind(x) === "db") {
+      const top = DB_LADDER[DB_LADDER.length - 1];
+      if (dir > 0) { const nx = DB_LADDER.find(v => v > n + E); return String(nx != null ? nx : Math.floor(n / 5 + E) * 5 + 5); }
+      if (n > top + E) return String(Math.max(top, Math.ceil(n / 5 - E) * 5 - 5));
+      const lo = DB_LADDER.filter(v => v < n - E);
+      return String(lo.length ? lo[lo.length - 1] : n);
+    }
+    if (dir > 0) return String(Math.floor(n / 5 + E) * 5 + 5);
+    const min = wKind(x) === "plate" ? 5 : 0;
+    return String(Math.max(min, Math.ceil(n / 5 - E) * 5 - 5));
+  }
+  const platesAr = p => p === 1 ? "بلطة واحدة" : p === 2 ? "بلطتين" : p >= 3 && p <= 10 ? p + " بلطات" : p + " بلطة";
+  function plateCount(x, w) { const n = Number(w); if (wKind(x) !== "plate" || isNaN(n)) return null; const p = n / 5; return Number.isInteger(p) ? p : null; }
+  function wShow(x, w) {
+    const n = Number(w);
+    if (w === "" || w == null || isNaN(n)) return "—";
+    const p = plateCount(x, n);
+    if (p != null) return platesAr(p) + " (" + n + " كجم)";
+    return n + " كجم" + (x.ph ? " في كل إيد" : "");
+  }
   const reduceMotion = () => { try { return matchMedia("(prefers-reduced-motion:reduce)").matches; } catch (e) { return false; } };
 
   let PLAN = null;   // data/plan.json
@@ -69,7 +107,7 @@
     });
     return d;
   }
-  const wLabel = x => x.bw ? "من غير وزن" : x.wt + " كجم" + (x.ph ? " في كل إيد" : "");
+  const wLabel = x => x.bw ? "من غير وزن" : wShow(x, x.wt);
 
   /* ================= history ================= */
   const getHist = () => { const h = LS.get(K.hist, []); return Array.isArray(h) ? h : []; };
@@ -126,7 +164,9 @@
   const isOk = s => !!(s && s.w != null && s.w !== "" && s.r > 0 && s.f);
   function doneCount(x) { let n = 0; for (let i = 0; i < x.sets; i++) if (isOk(A.st[sk(x.id, i)])) n++; return n; }
   const doneAll = () => exList().reduce((a, x) => a + doneCount(x), 0);
-  const sessionMinutes = () => A.start ? Math.round(((A.end || Date.now()) - A.start) / 60000) : 0;
+  const sessionMinutes = () => A.start ? Math.round(Math.min(CLOCK_CAP, (A.end || Date.now()) - A.start) / 60000) : 0;
+  // stop the clock (keeps an earlier stop, never runs past the 3-hour cap)
+  function stopClock() { if (A.start && !A.end) A.end = Math.min(Date.now(), A.start + CLOCK_CAP); }
 
   function buildText() {
     const d = A.d0 || todayISO(), wi = weekInfo(d);
@@ -134,7 +174,8 @@
     exList().forEach(x => {
       for (let i = 0; i < x.sets; i++) {
         const s = A.st[sk(x.id, i)];
-        t += `| ${x.name} | ${i + 1} | ${s && s.f && s.w !== "" ? (x.bw ? "BW" : s.w) : "MISSING"} | ${s && s.f ? s.r : "MISSING"} | ${s && s.f ? s.f : "MISSING"} |\n`;
+        const p = s ? plateCount(x, s.w) : null;
+        t += `| ${x.name} | ${i + 1} | ${s && s.f && s.w !== "" ? (x.bw ? "BW" : s.w + (p != null ? ` (${p} plate${p === 1 ? "" : "s"})` : "")) : "MISSING"} | ${s && s.f ? s.r : "MISSING"} | ${s && s.f ? s.f : "MISSING"} |\n`;
       }
     });
     t += `\nStretches: ${A.st.step_str ? "done" : "not marked"}\nShoulder pain today: ${A.st.shoulder || "—"}\nSession time: ${sessionMinutes()} min`;
@@ -143,7 +184,8 @@
   // saves the active session into history (used by the finish button and when replacing an open session)
   function commitActive() {
     if (!A.d0) A.d0 = todayISO();
-    A.end = Date.now();
+    if (!A.start) A.start = Date.now();
+    stopClock();
     A.finished = true;
     const wi = weekInfo(A.d0);
     const rec = { id: A.hid || ("s" + Date.now()), day: A.day, name: A.plan.name, date: A.d0, week: wi.week, block: wi.block, done: doneAll(), total: totalSets(), minutes: sessionMinutes(), text: buildText(), finishedAt: Date.now() };
@@ -165,7 +207,13 @@
     $("topRow").innerHTML = `<div class="ttl"><button type="button" class="back" data-a="go" data-href="#home" aria-label="الرئيسية">→</button><h1>${esc(A.plan.name)} — الأسبوع ${wi.week}</h1></div><div class="meta"><button type="button" class="clock idle" id="clock" data-a="clock" aria-label="ساعة الجلسة">▶ 0:00</button><span class="cnt" id="cnt">0/${totalSets()}</span></div>`;
     tickClock();
   }
+  function capClock() {
+    stopClock();
+    const first = !A.capped; A.capped = true; saveA();
+    if (first) setTimeout(() => alert("ساعة الجلسة وقفت لوحدها عند 3 ساعات. شكلك نسيت تنسخ الجلسة أو تعلّم آخر مجموعة."), 0);
+  }
   function tickClock() {
+    if (A && A.start && !A.end && Date.now() - A.start > CLOCK_CAP) capClock();
     const c = $("clock");
     if (!c || !A) return;
     if (!A.start) { c.textContent = "▶ 0:00"; c.className = "clock idle"; return; }
@@ -178,12 +226,10 @@
     const s = getSet(x, i), ok = isOk(s);
     let w = "";
     if (!x.bw) {
-      const opts = x.o.map(v => String(v)), cur = String(s.w), other = opts.indexOf(cur) < 0;
-      w = opts.map(v => `<button type="button" data-a="w" data-v="${v}" aria-pressed="${v === cur}" class="${v === String(x.wt) ? "sug" : ""}">${v}</button>`).join("");
-      w += other ? `<input inputmode="decimal" data-a="wi" value="${esc(cur)}" aria-label="وزن تاني">` : `<button type="button" data-a="other">غير ده</button>`;
-      w = `<div class="w">${w}</div>`;
+      const sug = String(s.w) === String(x.wt);
+      w = `<div class="wst"><button type="button" data-a="wd" data-v="-1" aria-label="نقّص الوزن">−</button><button type="button" class="wv${sug ? " sug" : ""}" data-a="wtype" aria-label="اكتب الوزن بإيدك"><b>${esc(wShow(x, s.w))}</b>${sug ? "" : `<small>المقترح: ${esc(wShow(x, x.wt))}</small>`}</button><button type="button" data-a="wd" data-v="1" aria-label="زوّد الوزن">+</button></div>`;
     }
-    const f = FEEL.map(([v, t]) => `<button type="button" data-a="f" data-v="${v}" aria-pressed="${s.f === v}">${t}</button>`).join("");
+    const f = FEEL.map(([v, t, h]) => `<button type="button" data-a="f" data-v="${v}" aria-pressed="${s.f === v}">${t}<small>${h}</small></button>`).join("");
     return `<div class="set${ok ? " ok" : ""}" data-ex="${x.id}" data-i="${i}"><div class="sl"><span>مجموعة ${i + 1}</span>${ok ? "<em>✓</em>" : ""}</div>${w}<div class="rf"><div class="rp"><button type="button" data-a="r" data-v="1" aria-label="زوّد عدة">+</button><span>${s.r}</span><button type="button" data-a="r" data-v="-1" aria-label="نقّص عدة">−</button></div><div class="fl">${f}</div></div></div>`;
   }
   function exHTML(x) {
@@ -265,7 +311,7 @@ ${sets}</div></section>`;
   function finishSession() {
     if (!A.touched && doneAll() === 0 && !confirm("مفيش ولا حاجة متعلّمة. تحفظ الجلسة فاضية في السجل؟")) return;
     const rec = commitActive();
-    tickClock();
+    tickClock(); syncWake();
     const miss = totalSets() - doneAll();
     const msg = $("msg");
     if (!rec) { msg.className = "warn"; msg.textContent = "مقدرتش أحفظ في السجل (مساحة الموبايل؟). انسخ النص ده واحتفظ بيه."; }
@@ -289,25 +335,30 @@ ${sets}</div></section>`;
     if (a === "reset") {
       if (!confirm("تمسح كل اللي سجّلته في الجلسة دي؟ (السجل نفسه مش هيتمسح)")) return;
       restSkip();
-      A = newActive(A.day); saveA(); renderSession(); return;
+      A = newActive(A.day); saveA(); renderSession(); syncWake(); return;
     }
     const row = b.closest(".set"); if (!row) return;
     const id = row.dataset.ex, i = +row.dataset.i, x = exList().find(e => e.id === id);
     if (!x) return;
     const s = getSet(x, i);
-    if (a === "w") { s.w = b.dataset.v; propagateW(x, i); }
-    else if (a === "other") {
-      s.w = ""; saveA(); rerenderEx(id);
-      const inp = document.querySelector(`#ex-${id} .set[data-i="${i}"] input`); if (inp) inp.focus();
-      return;
+    if (a === "wd") { s.w = stepW(x, s.w === "" ? x.wt : s.w, +b.dataset.v); propagateW(x, i); }
+    else if (a === "wtype") {
+      const v = prompt("الوزن بالكيلو" + (wKind(x) === "plate" ? " (البلطة = 5 كجم)" : ""), s.w);
+      if (v == null) return;
+      const n = Number(String(v).trim().replace(",", "."));
+      if (String(v).trim() === "" || isNaN(n) || n < 0) { alert("اكتب رقم بالكيلو."); return; }
+      s.w = String(n); propagateW(x, i);
     }
     else if (a === "r") { s.r = Math.max(0, s.r + (+b.dataset.v)); }
     else if (a === "f") {
       s.f = s.f === b.dataset.v ? null : b.dataset.v;
       if (s.f && i + 1 < x.sets) { const n = sk(id, i + 1); if (!A.st[n] || A.st[n].f == null) A.st[n] = { w: s.w, r: +x.rt, f: null }; }
     } else return;
-    touch(); saveA(); tickClock();
-    if (a === "f" && isOk(s)) startRest(x.rest);
+    touch();
+    const allDone = a === "f" && doneAll() === totalSets();
+    if (allDone) stopClock();   // last set marked: the session is over
+    saveA(); tickClock();
+    if (a === "f" && isOk(s) && !allDone) startRest(x.rest);
     if (a === "f" && doneCount(x) === x.sets) openNext(id); else rerenderEx(id);
   }
   function sessionChange(t) {
@@ -317,7 +368,11 @@ ${sets}</div></section>`;
       getSet(x, i).w = v; propagateW(x, i); touch(); saveA(); rerenderEx(x.id); tickClock();
     }
     if (t.dataset.a === "step") {
-      A.st["step_" + t.dataset.id] = t.checked; touch(); saveA(); tickClock();
+      A.st["step_" + t.dataset.id] = t.checked;
+      // "done walking": the clock starts at 5:00 so the walk is counted
+      if (t.dataset.id === "run" && t.checked && !A.start) A.start = Date.now() - WALK_MS;
+      touch(); saveA(); tickClock();
+      if (t.dataset.id === "run" && t.checked) { askNotify(); syncWake(); }
       if (t.checked) openNext(t.dataset.id); else rerenderEx(t.dataset.id);
     }
   }
@@ -367,7 +422,7 @@ ${sets}</div></section>`;
       stopTick();
       const late = -left;
       A.restEnd = 0; saveA();
-      if (late < 60) ring(); else cancelBeeps();
+      if (late < 60) { ring(); notifyRestEnd(); } else cancelBeeps();
       el.classList.add("on", "end");
       $("restL").textContent = "خلصت الراحة"; $("restT").textContent = "يلا المجموعة الجاية";
       clearTimeout(hideT); hideT = setTimeout(() => { if (!restTick) el.classList.remove("on", "end"); }, 8000);
@@ -379,6 +434,7 @@ ${sets}</div></section>`;
   function runTick() { stopTick(); restTick = setInterval(drawRest, 250); drawRest(); }
   function startRest(sec) {
     unlockAudio();
+    askNotify();
     A.restEnd = Date.now() + sec * 1000; saveA();
     clearTimeout(hideT);
     scheduleBeeps(sec);
@@ -391,7 +447,7 @@ ${sets}</div></section>`;
     else startRest(30);
   }
   function restSkip() {
-    stopTick(); cancelBeeps(); clearTimeout(hideT);
+    stopTick(); cancelBeeps(); clearTimeout(hideT); clearTimeout(bgT);
     if (A) { A.restEnd = 0; saveA(); }
     $("rest").classList.remove("on", "end");
   }
@@ -407,6 +463,30 @@ ${sets}</div></section>`;
     } catch (e) { wl = null; }
   }
   function wakeOff() { try { if (wl) wl.release(); } catch (e) {} wl = null; }
+  // the screen stays on from "done walking" until the session is copied (on any screen of the app)
+  const wantWake = () => !!(A && A.st && A.st.step_run && !A.finished);
+  function syncWake() { if (wantWake()) wakeOn(); else wakeOff(); }
+
+  /* ================= rest-end notification (when the app is not on screen) ================= */
+  function askNotify() {
+    try { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission(); } catch (e) {}
+  }
+  function notifyRestEnd() {
+    try {
+      if (!document.hidden || !("Notification" in window) || Notification.permission !== "granted" || !navigator.serviceWorker) return;
+      navigator.serviceWorker.ready.then(r => r.showNotification("خلصت الراحة", {
+        body: "يلا المجموعة الجاية", tag: "rest", renotify: true, requireInteraction: true, silent: false,
+        vibrate: [400, 150, 400, 150, 400, 600, 400, 150, 400, 150, 400],
+        icon: "icons/icon-192.png", badge: "icons/icon-192.png", lang: "ar", dir: "rtl"
+      })).catch(() => {});
+    } catch (e) {}
+  }
+  function clearRestNotice() {
+    try { if (navigator.serviceWorker) navigator.serviceWorker.ready.then(r => r.getNotifications({ tag: "rest" })).then(ns => ns.forEach(n => n.close())).catch(() => {}); } catch (e) {}
+  }
+  // intervals get throttled in the background, so also arm one timeout for the exact end
+  let bgT = null;
+  function armBg() { clearTimeout(bgT); if (A && A.restEnd) bgT = setTimeout(drawRest, Math.max(0, A.restEnd - Date.now()) + 50); }
 
   /* ================= home ================= */
   let showPick = false;
@@ -614,7 +694,7 @@ ${sets}</div></section>`;
 <button type="button" class="btn2" data-a="capply">طبّق اللي في الخانة</button>
 <pre class="code msg" id="cmsg" role="status" hidden></pre>
 <details><summary>شكل الـ JSON وأكواد التمارين</summary>
-<p>المفتاح الأول اسم اليوم (push / legs / pull)، وجواه كود التمرين أو اسمه بالإنجليزي. الحقول: <span dir="ltr">wt</span> الوزن، <span dir="ltr">reps</span> العدد (رقم أو مدى زي 10-12)، <span dir="ltr">sets</span>، <span dir="ltr">rest</span> بالثواني، <span dir="ltr">note</span> الملاحظة، <span dir="ltr">o</span> أرقام الوزن. ولو حطيت رقم بس يبقى الوزن. وممكن كمان <span dir="ltr">blockStart</span> و <span dir="ltr">block</span> فوق خالص لبلوك جديد.</p>
+<p>المفتاح الأول اسم اليوم (push / legs / pull)، وجواه كود التمرين أو اسمه بالإنجليزي. الحقول: <span dir="ltr">wt</span> الوزن، <span dir="ltr">reps</span> العدد (رقم أو مدى زي 10-12)، <span dir="ltr">sets</span>، <span dir="ltr">rest</span> بالثواني و<span dir="ltr">note</span> الملاحظة. الوزن دايماً بالكيلو، والتطبيق بيحوّله لبلطات لوحده. ولو حطيت رقم بس يبقى الوزن. وممكن كمان <span dir="ltr">blockStart</span> و <span dir="ltr">block</span> فوق خالص لبلوك جديد.</p>
 <pre class="code">${esc(COACH_EXAMPLE)}</pre>${idsTable()}</details>
 ${ovrN ? `<button type="button" class="btn2 danger" data-a="creset">رجّع الخطة الأصلية</button>` : ""}
 </div>
@@ -670,12 +750,12 @@ ${ovrN ? `<button type="button" class="btn2 danger" data-a="creset">رجّع ا�
     document.querySelectorAll("#tabs a").forEach(a => { if (a.dataset.r === r) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
     if (sess) {
       if (!A) { location.replace("#home"); return; }
-      renderSession(); wakeOn();
+      renderSession(); syncWake();
       const op = A.st.open;
       if (op && op !== "run") setTimeout(() => scrollToEx(op, false), 0); else window.scrollTo(0, 0);
       return;
     }
-    wakeOff();
+    syncWake();
     if (r === "history") { if (arg) renderHistDetail(decodeURIComponent(arg)); else renderHistory(); }
     else if (r === "settings") renderSettings();
     else { ROUTE = "home"; renderHome(); }
@@ -704,10 +784,11 @@ ${ovrN ? `<button type="button" class="btn2 danger" data-a="creset">رجّع ا�
   $("restAdd").addEventListener("click", restAdd);
   $("restSkip").addEventListener("click", restSkip);
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) return;
+    if (document.hidden) { armBg(); return; }
+    clearTimeout(bgT); clearRestNotice();
     if (A && A.restEnd) { if (!restTick) runTick(); else drawRest(); }
     tickClock();
-    if (ROUTE === "session") wakeOn();
+    syncWake(); // the browser drops the wake lock when the app leaves the screen
   });
 
   /* ================= boot ================= */

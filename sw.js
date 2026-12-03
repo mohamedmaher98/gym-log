@@ -1,6 +1,6 @@
 /* Service worker: cache-first for everything. Bump VERSION on every release
    so the old cache is dropped and phones pick up the new files. */
-const VERSION = "1.0.1";
+const VERSION = "1.0.2";
 const CACHE = "gym-log-" + VERSION;
 const ASSETS = [
   "./",
@@ -40,7 +40,7 @@ const ASSETS = [
   "gifs/1377.gif",
   "gifs/1424.gif",
   "gifs/1428.gif",
-  "gifs/1459.gif",
+  "gifs/1409.gif",
   "gifs/1511.gif",
   "gifs/1512.gif",
   "gifs/1627.gif",
@@ -81,6 +81,17 @@ self.addEventListener("fetch", e => {
         }
         return res;
       }).catch(() => req.mode === "navigate" ? caches.match("index.html") : Response.error());
+    })
+  );
+});
+
+// Rest-timer notification (shown by the page when the timer ends while it is hidden): tap = back to the app
+self.addEventListener("notificationclick", e => {
+  e.notification.close();
+  e.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(list => {
+      for (const c of list) if ("focus" in c) return c.focus();
+      return self.clients.openWindow ? self.clients.openWindow("./#session") : null;
     })
   );
 });
