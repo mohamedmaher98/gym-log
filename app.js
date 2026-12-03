@@ -16,6 +16,7 @@
   const K = { active: "gym.active", hist: "gym.history", ovr: "gym.overrides", theme: "gym.theme" };
 
   const $ = id => document.getElementById(id);
+  const APP = window.Android || null; // the Android shell (APK); null in a normal browser
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const FEEL = [["light", "خفيف", "فاضلي 3 عدات أو أكتر"], ["on target", "مظبوط", "فاضلي عدتين"], ["heavy", "تقيل", "فاضلي عدة أو أقل أو التكنيك باظ"]];
   const CLOCK_CAP = 3 * 3600 * 1000;   // the session clock stops by itself after 3 hours
@@ -229,8 +230,8 @@
   }
 
   /* ================= header ================= */
-  function topSimple(title) {
-    $("topRow").innerHTML = `<div class="ttl"><h1>${esc(title)}</h1></div>`;
+  function topSimple(title, logo) {
+    $("topRow").innerHTML = `<div class="ttl">${logo ? '<img class="logo" src="icons/logo.svg" alt="">' : ""}<h1>${esc(title)}</h1></div>`;
   }
   function topBack(title, href) {
     $("topRow").innerHTML = `<div class="ttl"><button type="button" class="back" data-a="go" data-href="${esc(href)}" aria-label="رجوع">→</button><h1>${esc(title)}</h1></div>`;
@@ -260,7 +261,7 @@
     let w = "";
     if (!x.bw) {
       const sug = String(s.w) === String(x.wt);
-      w = `<div class="wst"><button type="button" data-a="wd" data-v="-1" aria-label="نقّص الوزن">−</button><button type="button" class="wv${sug ? " sug" : ""}" data-a="wtype" aria-label="اكتب الوزن بإيدك"><b>${esc(wShow(x, s.w))}</b>${sug ? "" : `<small>المقترح: ${esc(wShow(x, x.wt))}</small>`}</button><button type="button" data-a="wd" data-v="1" aria-label="زوّد الوزن">+</button></div>`;
+      w = `<div class="wst"><button type="button" data-a="wd" data-v="1" aria-label="زوّد الوزن">+</button><button type="button" class="wv${sug ? " sug" : ""}" data-a="wtype" aria-label="اكتب الوزن بإيدك"><b>${esc(wShow(x, s.w))}</b>${sug ? "" : `<small>المقترح: ${esc(wShow(x, x.wt))}</small>`}</button><button type="button" data-a="wd" data-v="-1" aria-label="نقّص الوزن">−</button></div>`;
     }
     const f = FEEL.map(([v, t, h]) => `<button type="button" data-a="f" data-v="${v}" aria-pressed="${s.f === v}">${t}<small>${h}</small></button>`).join("");
     return `<div class="set${ok ? " ok" : ""}" data-ex="${x.id}" data-i="${i}"><div class="sl"><span>مجموعة ${i + 1}</span>${ok ? "<em>✓</em>" : ""}</div>${w}<div class="rf"><div class="rp"><button type="button" data-a="r" data-v="1" aria-label="زوّد عدة">+</button><span>${s.r}</span><button type="button" data-a="r" data-v="-1" aria-label="نقّص عدة">−</button></div><div class="fl">${f}</div></div></div>`;
@@ -431,7 +432,7 @@ ${sets}</div></section>`;
     try { playing = !!(actx && actx.state === "running" && beepNodes.length && Math.abs(actx.currentTime - beepAt) < 1.5); } catch (e) {}
     if (!playing) { unlockAudio(); scheduleBeeps(0.05); }
     beepNodes = []; // let them play out
-    try { navigator.vibrate && navigator.vibrate([400, 150, 400, 150, 400, 600, 400, 150, 400, 150, 400]); } catch (e) {}
+    if (!APP) try { navigator.vibrate && navigator.vibrate([400, 150, 400, 150, 400, 600, 400, 150, 400, 150, 400]); } catch (e) {}
   }
   function stopTick() { clearInterval(restTick); restTick = null; }
   function drawRest() {
@@ -456,6 +457,7 @@ ${sets}</div></section>`;
     unlockAudio();
     askNotify();
     A.restEnd = Date.now() + sec * 1000; saveA();
+    nativeRest();
     clearTimeout(hideT);
     scheduleBeeps(sec);
     runTick();
@@ -463,11 +465,12 @@ ${sets}</div></section>`;
   function restAdd() {
     if (!A) return;
     unlockAudio();
-    if (A.restEnd && A.restEnd > Date.now()) { A.restEnd += 30000; saveA(); scheduleBeeps((A.restEnd - Date.now()) / 1000); drawRest(); }
+    if (A.restEnd && A.restEnd > Date.now()) { A.restEnd += 30000; saveA(); nativeRest(); scheduleBeeps((A.restEnd - Date.now()) / 1000); drawRest(); }
     else startRest(30);
   }
   function restSkip() {
     stopTick(); cancelBeeps(); clearTimeout(hideT); clearTimeout(bgT);
+    if (APP) { try { APP.restCancel(); } catch (e) {} }
     if (A) { A.restEnd = 0; saveA(); }
     $("rest").classList.remove("on", "end");
   }
@@ -475,6 +478,7 @@ ${sets}</div></section>`;
   /* ================= screen wake lock ================= */
   let wl = null;
   async function wakeOn() {
+    if (APP) { try { APP.keepOn(true); } catch (e) {} return; }
     try {
       if ("wakeLock" in navigator && !wl && document.visibilityState === "visible") {
         wl = await navigator.wakeLock.request("screen");
@@ -482,16 +486,20 @@ ${sets}</div></section>`;
       }
     } catch (e) { wl = null; }
   }
-  function wakeOff() { try { if (wl) wl.release(); } catch (e) {} wl = null; }
+  function wakeOff() { if (APP) { try { APP.keepOn(false); } catch (e) {} return; } try { if (wl) wl.release(); } catch (e) {} wl = null; }
   // the screen stays on from "done walking" until the session is copied (on any screen of the app)
   const wantWake = () => !!(A && A.st && A.st.step_run && !A.finished);
   function syncWake() { if (wantWake()) wakeOn(); else wakeOff(); }
 
   /* ================= rest-end notification (when the app is not on screen) ================= */
+  // the APK rings with a real alarm, so it works with the screen off
+  function nativeRest() { if (APP && A && A.restEnd) { try { APP.restAt(String(A.restEnd)); } catch (e) {} } }
   function askNotify() {
+    if (APP) { try { if (!APP.notifGranted()) APP.requestNotif(); } catch (e) {} return; }
     try { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission(); } catch (e) {}
   }
   function notifyRestEnd() {
+    if (APP) return; // the native alarm already notified
     try {
       if (!document.hidden || !("Notification" in window) || Notification.permission !== "granted" || !navigator.serviceWorker) return;
       navigator.serviceWorker.ready.then(r => r.showNotification("خلصت الراحة", {
@@ -511,7 +519,7 @@ ${sets}</div></section>`;
   /* ================= home ================= */
   let showPick = false;
   function renderHome() {
-    topSimple("سجل الجيم");
+    topSimple("gym", true);
     const nx = nextDay(), today = todayISO(), wi = weekInfo(today);
     const open = A && A.touched && !A.finished;
     let html = "";
@@ -804,6 +812,7 @@ ${sets}</div></section>`;
     LS.keys().forEach(k => { if (k !== SK.cfg) data[k] = LS.raw(k); }); // the token never goes into a backup file
     const payload = { app: "gym-log", v: 1, exportedAt: new Date().toISOString(), data };
     const txt = JSON.stringify(payload, null, 1);
+    if (APP) { try { APP.saveFile("gym-backup-" + todayISO() + ".json", txt); return { ok: true, msg: "اتحفظت في التنزيلات (" + getHist().length + " جلسة)." }; } catch (e) { return { ok: false, msg: "مقدرتش أحفظ الملف." }; } }
     try {
       const url = URL.createObjectURL(new Blob([txt], { type: "application/json" }));
       const a = document.createElement("a");
@@ -858,14 +867,12 @@ ${syncReady() ? `<button type="button" class="btn2 danger" data-a="sforget">ام
 <input type="file" id="bfile" accept="application/json,.json" hidden>
 <div class="msg" id="bmsg" role="status"></div>
 </div>
-<div class="card"><h2>الشكل</h2>
-<div class="seg">${[["auto", "تلقائي"], ["light", "فاتح"], ["dark", "غامق"]].map(([v, t]) => `<button type="button" data-a="theme" data-v="${v}" aria-pressed="${theme === v}">${t}</button>`).join("")}</div>
-</div>
 <div class="card"><p class="muted" id="ver">النسخة: …</p>
 <p class="credit">صور التمارين © Gym visual (gymvisual.com)، من مكتبة hasaneyldrm/exercises-dataset على GitHub</p></div>`;
     showVersion();
   }
   async function showVersion() {
+    if (APP) { const el = $("ver"); if (el) { let v = "?"; try { v = APP.version(); } catch (e) {} el.textContent = "gym — النسخة " + v; } return; }
     let name = "مفيش كاش لسه";
     try { if (window.caches) { const ks = (await caches.keys()).filter(k => k.indexOf("gym-log-") === 0); if (ks.length) name = ks.join("، "); } } catch (e) {}
     const el = $("ver"); if (el) el.textContent = "الكاش: " + name;
@@ -908,7 +915,13 @@ ${syncReady() ? `<button type="button" class="btn2 danger" data-a="sforget">ام
       const c = syncCfg(); c.token = ""; LS.set(SK.cfg, c); renderSettings(); return;
     }
     if (a === "bexp") { showMsg($("bmsg"), exportBackup()); return; }
-    if (a === "bimp") { $("bfile").click(); return; }
+    if (a === "bimp") {
+      if (APP) {
+        window.__onImport = txt => { window.__onImport = null; if (txt == null) return; const r = importBackup(String(txt)); renderSettings(); showMsg($("bmsg"), r); };
+        APP.pickFile(); return;
+      }
+      $("bfile").click(); return;
+    }
     if (a === "theme") { LS.set(K.theme, b.dataset.v); applyTheme(); renderSettings(); }
   }
 
@@ -966,6 +979,14 @@ ${syncReady() ? `<button type="button" class="btn2 danger" data-a="sforget">ام
   });
   window.addEventListener("online", () => { flushQueue(true); checkPlan(true); });
 
+  // Android back button: history detail -> list, any other screen -> home, home -> close the app
+  window.__back = () => {
+    const h = location.hash || "#home";
+    if (h.indexOf("#history/") === 0) { location.hash = "#history"; return true; }
+    if (h !== "#home" && h !== "#" && h !== "") { location.hash = "#home"; return true; }
+    return false;
+  };
+
   /* ================= boot ================= */
   applyTheme();
   fetch("data/plan.json")
@@ -981,11 +1002,11 @@ ${syncReady() ? `<button type="button" class="btn2 danger" data-a="sforget">ام
       setInterval(() => { if (getQ().length) flushQueue(false); }, 60000); // the online event is not always reliable
     })
     .catch(err => {
-      topSimple("سجل الجيم");
+      topSimple("gym", true);
       $("view").innerHTML = `<div class="empty">مقدرتش أحمّل خطة التمارين (${esc(err.message || err)}).<br>افتح التطبيق مرة وإنت متصل بالنت عشان يتحفظ.</div>`;
     });
 
-  if ("serviceWorker" in navigator) {
+  if (!APP && "serviceWorker" in navigator) {
     const hadController = !!navigator.serviceWorker.controller;
     let reloading = false;
     navigator.serviceWorker.addEventListener("controllerchange", () => {
