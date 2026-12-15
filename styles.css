@@ -182,3 +182,7 @@ button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{o
 .cvr>span{width:96px;flex:none;color:var(--muted);font-size:.85rem}
 .cvr .wst{flex:1;padding:4px 0}
 .cvr .wst .wv{border-style:solid}
+/* supersets: the two exercises of a pair sit together, joined by a line */
+.ex.ssa{margin-bottom:0;border-bottom-left-radius:0;border-bottom-right-radius:0}
+.ex.ssb{border-top:2px dashed rgba(198,255,61,.35);border-top-left-radius:0;border-top-right-radius:0}
+.head small .ss{font-style:normal;font-weight:700;color:var(--bg,#111);background:rgba(198,255,61,.85);border-radius:6px;padding:0 6px;margin-inline-end:4px}

@@ -173,7 +173,7 @@
   }
   const saveA = () => { if (A) LS.set(K.active, A); };
   function newActive(key) {
-    return { v: 1, day: key, plan: resolveDay(key), st: { open: "run" }, start: null, end: null, d0: null, touched: false, finished: false, hid: null, restEnd: 0 };
+    return { v: 1, day: key, plan: resolveDay(key), st: { open: "warm" }, start: null, end: null, d0: null, touched: false, finished: false, hid: null, restEnd: 0 };
   }
   // called on every real mark (not on opening/closing rows)
   function touch() {
@@ -234,7 +234,7 @@
 
   function buildText() {
     const d = A.d0 || todayISO(), wi = weekInfo(d);
-    let t = `${dmy(d)} — ${A.plan.name} — Week ${wi.week} | Block ${wi.block}\nWarm-up jog: ${A.st.step_run ? "done" : "not marked"}\n\n| Exercise | Set | Weight (kg) | Reps | Felt |\n|---|---|---|---|---|\n`;
+    let t = `${dmy(d)} — ${A.plan.name} — Week ${wi.week} | Block ${wi.block}\nWarm-up: ${A.st.step_warm ? "done" : "not marked"}\n\n| Exercise | Set | Weight (kg) | Reps | Felt |\n|---|---|---|---|---|\n`;
     exList().forEach(x => {
       for (let i = 0; i < x.sets; i++) {
         const s = A.st[sk(x.id, i)];
@@ -307,8 +307,9 @@
     const n = doneCount(x), tg = x.tg || [], open = A.st.open === x.id;
     const dots = Array.from({ length: x.sets }, (_, i) => `<span class="${i < n ? "on" : ""}"></span>`).join("");
     let sets = ""; for (let i = 0; i < x.sets; i++) sets += setHTML(x, i);
-    return `<section class="ex${n === x.sets ? " done" : ""}${open ? " open" : ""}" id="ex-${x.id}">
-<button type="button" class="head" data-a="toggle" data-id="${x.id}" aria-expanded="${open}"><span class="nm"><b>${esc(x.name)}</b><small>${esc(wLabel(x))} × ${esc(x.reps)} × ${x.sets}</small></span><span class="dots">${dots}</span><span class="chev">▾</span></button>
+    const pi = x.ss ? pairList(x).indexOf(x) : -1;
+    return `<section class="ex${n === x.sets ? " done" : ""}${open ? " open" : ""}${pi === 0 ? " ssa" : pi === 1 ? " ssb" : ""}" id="ex-${x.id}">
+<button type="button" class="head" data-a="toggle" data-id="${x.id}" aria-expanded="${open}"><span class="nm"><b>${esc(x.name)}</b><small>${x.ss ? `<i class="ss">${esc(x.ss)}${pairList(x).indexOf(x) + 1}</i> ` : ""}${esc(wLabel(x))} × ${esc(x.reps)} × ${x.sets}</small></span><span class="dots">${dots}</span><span class="chev">▾</span></button>
 <div class="body"><p class="why">${esc(x.ar)}</p>
 <div class="media">${x.gif ? `<img src="gifs/${esc(x.gif)}.gif" alt="${esc(x.name)}" data-a="zoom">` : ""}<details><summary>طريقة الأداء</summary><ol>${(x.steps || []).map(s => `<li>${esc(s)}</li>`).join("")}</ol>${x.tempo ? `<p><b>السرعة:</b> ${esc(x.tempo)}</p>` : ""}${x.mistake ? `<p><b>غلطة شائعة:</b> ${esc(x.mistake)}</p>` : ""}${tg.length ? `<p><b>العضلة:</b> ${esc(tg[0])}. <b>المفروض تحس بيه:</b> ${esc(tg[2])}</p>` : ""}</details></div>
 ${sets}</div></section>`;
@@ -439,8 +440,27 @@ ${sets}</div></section>`;
     const allDone = a === "f" && allFinished();
     if (allDone) stopClock();   // last thing marked: the session is over
     saveA(); tickClock();
+    if (a === "f" && isOk(s) && !allDone && pairOf(x)) { pairStep(x, i); return; }
     if (a === "f" && isOk(s) && !allDone) startRest(x.rest);
     if (a === "f" && doneCount(x) === x.sets) openNext(id); else rerenderEx(id);
+  }
+  /* ================= supersets: two exercises with the same "ss" letter, back to back ================= */
+  const pairOf = x => x && x.ss ? exList().find(e => e.ss === x.ss && e.id !== x.id) : null;
+  const pairList = x => exList().filter(e => e.ss && e.ss === x.ss);
+  const setDone = (x, i) => i >= x.sets || isOk(A.st[sk(x.id, i)]);
+  function goTo(id) {
+    const old = A.st.open; A.st.open = id; saveA();
+    if (old && old !== id) rerenderEx(old);
+    rerenderEx(id); scrollToEx(id, true);
+  }
+  // after a set: go to the partner's same set with no rest; once both are done, rest then back to the first
+  function pairStep(x, i) {
+    const p = pairOf(x), both = pairList(x);
+    if (!setDone(p, i)) { rerenderEx(x.id); goTo(p.id); return; }
+    startRest(Math.max(+x.rest || 90, +p.rest || 90));
+    const next = both.find(e => doneCount(e) < e.sets);
+    if (next) { rerenderEx(x.id); goTo(next.id); return; }
+    openNext(both[both.length - 1].id);
   }
   function sessionChange(t) {
     if (t.dataset.a === "wi") {
@@ -455,7 +475,7 @@ ${sets}</div></section>`;
       touch();
       if (t.checked && allFinished()) stopClock();
       saveA(); tickClock();
-      if (t.dataset.id === "run" && t.checked) { askNotify(); syncWake(); }
+      if ((t.dataset.id === "run" || t.dataset.id === "warm") && t.checked) { askNotify(); syncWake(); }
       if (t.checked) openNext(t.dataset.id); else rerenderEx(t.dataset.id);
     }
   }
@@ -553,7 +573,7 @@ ${sets}</div></section>`;
   }
   function wakeOff() { if (APP) { try { APP.keepOn(false); } catch (e) {} return; } try { if (wl) wl.release(); } catch (e) {} wl = null; }
   // the screen stays on from "done walking" until the session is copied (on any screen of the app)
-  const wantWake = () => !!(A && A.st && A.st.step_run && !A.finished);
+  const wantWake = () => !!(A && A.st && (A.st.step_run || A.st.step_warm || A.start) && !A.finished);
   function syncWake() { if (wantWake()) wakeOn(); else wakeOff(); }
 
   /* ================= rest-end notification (when the app is not on screen) ================= */
@@ -1011,7 +1031,7 @@ ${syncReady() ? `<button type="button" class="btn2 danger" data-a="sforget">ام
       if (!A) { location.replace("#home"); return; }
       renderSession(); syncWake();
       const op = A.st.open;
-      if (op && op !== "run") setTimeout(() => scrollToEx(op, false), 0); else window.scrollTo(0, 0);
+      if (op && op !== "run" && op !== "warm") setTimeout(() => scrollToEx(op, false), 0); else window.scrollTo(0, 0);
       return;
     }
     syncWake();
