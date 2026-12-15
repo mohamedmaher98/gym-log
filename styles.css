@@ -186,3 +186,4 @@ button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{o
 .ex.ssa{margin-bottom:0;border-bottom-left-radius:0;border-bottom-right-radius:0}
 .ex.ssb{border-top:2px dashed rgba(198,255,61,.35);border-top-left-radius:0;border-top-right-radius:0}
 .head small .ss{font-style:normal;font-weight:700;color:var(--bg,#111);background:rgba(198,255,61,.85);border-radius:6px;padding:0 6px;margin-inline-end:4px}
+.eta .pace{font-weight:700}.eta .pace.ok{color:#C6FF3D}.eta .pace.late{color:#FF6B6B}

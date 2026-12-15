@@ -178,7 +178,7 @@
   // called on every real mark (not on opening/closing rows)
   function touch() {
     if (!A.d0) A.d0 = todayISO();
-    if (!A.start) A.start = Date.now();
+    if (!A.start) { A.start = Date.now(); A.planSec = etaSec(A.plan.items, {}, A.start); }
     A.touched = true;
     A.end = null;
     A.finished = false;
@@ -193,30 +193,46 @@
 
   /* ================= time estimate ================= */
   const SET_SEC = 45, STEP_SEC = { run: 300, warm: 300, str: 300 };
-  // seconds still needed (all of it when st is empty); each set counts its work + its rest
+  // seconds still needed (all of it when st is empty); each set counts its work + its rest.
+  // A superset pair rests once per round (after both exercises), and an optional cardio item counts only once it is started.
   function etaSec(items, st, now) {
     let t = 0;
+    const setLeft = (x, i) => { const q = st[x.id + "_" + i]; return !(q && q.f && q.r > 0); };
+    const seen = {};
     items.forEach(x => {
       if (x.type === "step") { if (!st["step_" + x.id]) t += STEP_SEC[x.id] || 180; return; }
       if (x.type === "cardio") {
         if (st["step_" + x.id]) return;
         if (st.__kind === x.id && st.__end > now) { t += (st.__end - now) / 1000; return; }
-        t += cv(x, st).min * 60 + 60; return;
+        return; // optional: not counted until it is started
       }
-      let left = 0; for (let i = 0; i < x.sets; i++) { const q = st[x.id + "_" + i]; if (!(q && q.f && q.r > 0)) left++; }
+      if (x.ss) {
+        if (seen[x.ss]) return; seen[x.ss] = 1;
+        const pr = items.filter(e => !e.type && e.ss === x.ss), n = Math.max.apply(null, pr.map(e => e.sets));
+        for (let i = 0; i < n; i++) {
+          let work = 0; pr.forEach(e => { if (i < e.sets && setLeft(e, i)) work++; });
+          if (work) t += work * SET_SEC + Math.max.apply(null, pr.map(e => +e.rest || 90));
+        }
+        return;
+      }
+      let left = 0; for (let i = 0; i < x.sets; i++) if (setLeft(x, i)) left++;
       t += left * (SET_SEC + (+x.rest || 90));
     });
     if (st.__end > now && !st.__kind) t += (st.__end - now) / 1000; // a rest running right now
     return Math.round(t);
   }
   function fmtHM(ms) { const d = new Date(ms), h = d.getHours(); return (h % 12 || 12) + ":" + pad(d.getMinutes()) + (h < 12 ? " ص" : " م"); }
+  // the planned length is fixed when the clock starts; being ahead or behind compares today's projected finish with it
+  const planSec = () => A.planSec || (A.planSec = etaSec(A.plan.items, {}, A.start || Date.now()));
   function etaLine() {
     if (!A) return "";
     const now = Date.now(), st = Object.assign({}, A.st, { __end: A.restEnd || 0, __kind: A.restKind || null });
     if (!A.start) { const full = etaSec(A.plan.items, {}, now); return "⏱ متوقع ~" + Math.round(full / 60) + " د · لو بدأت دلوقتي هتخلص " + fmtHM(now + full * 1000); }
     if (A.end) return "⏱ بدأت " + fmtHM(A.start) + " · خلصت " + fmtHM(A.end) + " (" + sessionMinutes() + " د)";
-    const left = etaSec(A.plan.items, st, now);
-    return "⏱ بدأت " + fmtHM(A.start) + " · هتخلص حوالي " + fmtHM(now + left * 1000) + " · فاضل ~" + Math.max(1, Math.round(left / 60)) + " د";
+    const left = etaSec(A.plan.items, st, now), end = now + left * 1000, target = A.start + planSec() * 1000;
+    const d = Math.round((end - target) / 60000);
+    const pace = Math.abs(d) <= 1 ? '<b class="pace ok">في الميعاد</b>' : d < 0 ? '<b class="pace ok">سابق ' + (-d) + ' د</b>' : '<b class="pace late">متأخر ' + d + ' د</b>';
+    return pace + " · هتخلص " + fmtHM(end) + " · فاضل ~" + Math.max(1, Math.round(left / 60)) + " د · بدأت " + fmtHM(A.start);
   }
   const totalSets = () => exList().reduce((a, x) => a + x.sets, 0);
   const sk = (id, i) => id + "_" + i;
@@ -290,7 +306,7 @@
     c.textContent = fmtClock((A.end || Date.now()) - A.start);
     c.className = "clock" + (A.end ? " stopped" : "");
   }
-  function tickEta() { const e = $("eta"); if (e) e.textContent = ROUTE === "session" && A ? etaLine() : ""; }
+  function tickEta() { const e = $("eta"); if (e) e.innerHTML = ROUTE === "session" && A ? etaLine() : ""; }
 
   /* ================= session screen (logic from the reference) ================= */
   function setHTML(x, i) {
