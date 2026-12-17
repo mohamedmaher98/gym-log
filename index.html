@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0B0C0F">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
+<script>try{var t=JSON.parse(localStorage.getItem("gym.theme"));document.documentElement.setAttribute("data-theme",["lime","blue","orange","purple","light"].indexOf(t)>=0?t:"lime")}catch(e){document.documentElement.setAttribute("data-theme","lime")}</script>
 <title>gym</title>
 <link rel="icon" href="icons/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="styles.css">
@@ -12,7 +13,7 @@
 <body>
 <header class="top">
   <div class="row" id="topRow"></div>
-  <div class="bar" id="barWrap" hidden><i id="bar"></i></div>
+  <div class="prog" id="barWrap" hidden><div class="bar"><i id="bar"></i></div><span class="cnt" id="cnt" dir="ltr">0/0</span></div>
   <div class="eta" id="eta" hidden></div>
   <div class="rest" id="rest" role="timer" aria-live="polite"><span class="t"><span class="l" id="restL">راحة</span><span id="restT">1:30</span></span><button type="button" id="restAdd">+30 ث</button><button type="button" id="restSkip">خلاص</button></div>
 </header>

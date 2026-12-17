@@ -21,6 +21,7 @@
   const FEEL = [["light", "خفيف", "فاضلي 3 عدات أو أكتر"], ["on target", "مظبوط", "فاضلي عدتين"], ["heavy", "تقيل", "فاضلي عدة أو أقل أو التكنيك باظ"]];
   const CLOCK_CAP = 3 * 3600 * 1000;   // the session clock stops by itself after 3 hours
   const WALK_MS = 5 * 60 * 1000;       // the walk before the clock starts counts as 5 minutes
+  const IDLE_MS = 30 * 60 * 1000;      // no real mark for 30 minutes: the clock stops at the last mark
 
   /* ================= weight kinds: plates / dumbbells / bar ================= */
   const PLATE_IDS = ["lat", "scrow", "fp", "tp", "ohe", "pcp", "pd", "rdf", "le", "lc", "abd"]; // 1 plate = 5 kg
@@ -178,10 +179,23 @@
   // called on every real mark (not on opening/closing rows)
   function touch() {
     if (!A.d0) A.d0 = todayISO();
-    if (!A.start) { A.start = Date.now(); A.planSec = etaSec(A.plan.items, {}, A.start); }
     A.touched = true;
-    A.end = null;
     A.finished = false;
+    if (A.idled) return; // the clock stopped on its own: marks still count, but the clock stays stopped
+    if (!A.start) A.start = Date.now();
+    A.lastTap = Date.now();
+    A.end = null;
+  }
+  // 30 minutes with no real mark: the session ended at the last mark (works after the app was closed too)
+  function checkIdle() {
+    if (!A || !A.start || A.end) return false;
+    // a rest or an incline walk that is running counts as activity until it ends
+    const last = Math.max(A.lastTap || A.start, A.restEnd ? Math.min(Date.now(), A.restEnd) : 0);
+    if (Date.now() - last <= IDLE_MS) return false;
+    A.end = Math.min(Math.max(A.start, last), A.start + CLOCK_CAP);
+    A.idled = true;
+    saveA();
+    return true;
   }
   const exList = () => A.plan.items.filter(x => !x.type);
   const cardioList = () => A.plan.items.filter(x => x.type === "cardio");
@@ -222,17 +236,114 @@
     return Math.round(t);
   }
   function fmtHM(ms) { const d = new Date(ms), h = d.getHours(); return (h % 12 || 12) + ":" + pad(d.getMinutes()) + (h < 12 ? " ص" : " م"); }
-  // the planned length is fixed when the clock starts; being ahead or behind compares today's projected finish with it
-  const planSec = () => A.planSec || (A.planSec = etaSec(A.plan.items, {}, A.start || Date.now()));
-  function etaLine() {
-    if (!A) return "";
-    const now = Date.now(), st = Object.assign({}, A.st, { __end: A.restEnd || 0, __kind: A.restKind || null });
-    if (!A.start) { const full = etaSec(A.plan.items, {}, now); return "⏱ متوقع ~" + Math.round(full / 60) + " د · لو بدأت دلوقتي هتخلص " + fmtHM(now + full * 1000); }
-    if (A.end) return "⏱ بدأت " + fmtHM(A.start) + " · خلصت " + fmtHM(A.end) + " (" + sessionMinutes() + " د)";
-    const left = etaSec(A.plan.items, st, now), end = now + left * 1000, target = A.start + planSec() * 1000;
-    const d = Math.round((end - target) / 60000);
-    const pace = Math.abs(d) <= 1 ? '<b class="pace ok">في الميعاد</b>' : d < 0 ? '<b class="pace ok">سابق ' + (-d) + ' د</b>' : '<b class="pace late">متأخر ' + d + ' د</b>';
-    return pace + " · هتخلص " + fmtHM(end) + " · فاضل ~" + Math.max(1, Math.round(left / 60)) + " د · بدأت " + fmtHM(A.start);
+  const fmt24 = ms => { const d = new Date(ms); return d.getHours() + ":" + pad(d.getMinutes()); };
+  const minTxt = sec => Math.max(1, Math.round(sec / 60)) + " د";
+
+  // the fixed estimate per set (work + rest), used until there is a real pace or an old session of this day
+  function defaultSetSec(items) {
+    const ex = items.filter(x => !x.type), n = ex.reduce((a, x) => a + x.sets, 0);
+    return n ? etaSec(ex, {}, 0) / n : 120;
+  }
+  // the average pace of the old sessions of the same day (push / pull / legs)
+  function histPace(day) {
+    const rs = getHist().filter(r => r.day === day && r.avgSetSec > 0);
+    if (!rs.length) return null;
+    const fs = rs.filter(r => r.firstSetSec != null && r.firstSetSec >= 0);
+    return {
+      set: rs.reduce((a, r) => a + r.avgSetSec, 0) / rs.length,
+      first: fs.length ? fs.reduce((a, r) => a + r.firstSetSec, 0) / fs.length : null,
+      n: rs.length
+    };
+  }
+  // the time of every marked set, oldest first
+  function markTimes(st) {
+    st = st || A.st;
+    const out = [];
+    exList().forEach(x => { for (let i = 0; i < x.sets; i++) { const s = st[sk(x.id, i)]; if (isOk(s) && s.t) out.push(s.t); } });
+    return out.sort((a, b) => a - b);
+  }
+  // seconds of incline walk still to do: the whole walk if it is in the plan and not marked, or what is left of a running one
+  function walkLeft(now) {
+    let t = 0;
+    cardioList().forEach(x => {
+      if (A.st["step_" + x.id]) return;
+      t += A.restKind === x.id && A.restEnd > now ? (A.restEnd - now) / 1000 : cv(x).min * 60;
+    });
+    return t;
+  }
+  // my real pace: first to last marked set ÷ (sets - 1); mixed with the old average for the first 3 sets
+  function paceInfo(now) {
+    const hp = histPace(A.day), base = hp ? hp.set : defaultSetSec(A.plan.items);
+    const ts = markTimes(), k = ts.length - 1;
+    let pace = base, mine = null;
+    if (k >= 1) { mine = (ts[k] - ts[0]) / 1000 / k; pace = k >= 3 ? mine : (mine * k + base * (3 - k)) / 3; }
+    const done = doneAll(), T = totalSets();
+    const left = Math.max(0, T - done) * pace + walkLeft(now);
+    // ahead / behind: the time actually gone vs. what the old sessions of this day took for the same number of sets
+    let late = null;
+    if (hp && A.start && !A.end) {
+      const first = hp.first != null ? hp.first : hp.set;
+      const E = n => n <= 0 ? 0 : first + (n - 1) * hp.set;
+      const n = ts.length, el = (now - A.start) / 1000;
+      let d = n ? (ts[n - 1] - A.start) / 1000 - E(n) : Math.max(0, el - E(1));
+      if (n && done < T) d = Math.max(d, el - E(n + 1)); // waiting too long for the next set counts as late already
+      late = Math.round(d / 60);
+    }
+    return { left, end: now + left * 1000, pace, mine, base, late, hist: hp, marks: ts };
+  }
+  // per exercise: from its first marked set to its last one
+  function exTimesOf(st) {
+    return exList().map(x => {
+      const t = [];
+      for (let i = 0; i < x.sets; i++) { const s = st[sk(x.id, i)]; if (isOk(s) && s.t) t.push(s.t); }
+      if (!t.length) return null;
+      t.sort((a, b) => a - b);
+      return { id: x.id, name: x.name, sec: Math.round((t[t.length - 1] - t[0]) / 1000), n: t.length };
+    }).filter(Boolean);
+  }
+  function slowestEx() {
+    let best = null;
+    exTimesOf(A.st).forEach(e => { if (e.n < 2) return; const per = e.sec / (e.n - 1); if (!best || per > best.per) best = { name: e.name, per }; });
+    return best;
+  }
+  // the incline walk's real length (from start to done), or its planned minutes when it was only ticked
+  function walkSecOf(x) {
+    if (!A.st["step_" + x.id]) return null;
+    const t0 = A.st[x.id + "_t0"], t1 = A.st[x.id + "_t1"];
+    return t0 && t1 && t1 > t0 ? Math.round((t1 - t0) / 1000) : cv(x).min * 60;
+  }
+
+  /* ----- the time card under the header ----- */
+  let etaOpen = false;
+  function etaHTML() {
+    const now = Date.now();
+    const stat = (l, v, cls) => `<div class="st${cls ? " " + cls : ""}"><small>${l}</small><b>${v}</b></div>`;
+    const row = (l, v) => `<div><span>${l}</span><b>${v}</b></div>`;
+    let main = "", chip = "", det = "";
+    if (!A.start) {
+      const p = paceInfo(now);
+      main = stat("متوقع", "~" + minTxt(p.left)) + stat("لو بدأت دلوقتي", fmtHM(p.end));
+      det = row("متوسط المجموعة", fmtRest(p.base) + (p.hist ? " (من " + p.hist.n + " جلسة قبل كده)" : " (تقدير)"));
+    } else if (A.end) {
+      main = stat("بدأت", fmtHM(A.start)) + stat("خلصت", fmtHM(A.end)) + stat("المدة", sessionMinutes() + " د");
+      if (A.idled) chip = '<span class="chip idle">وقفت لوحدها</span>';
+      const ts = markTimes(), sl = slowestEx();
+      det = row("المجموعات", doneAll() + "/" + totalSets()) +
+        (ts.length > 1 ? row("متوسط المجموعة", fmtRest((ts[ts.length - 1] - ts[0]) / 1000 / (ts.length - 1))) : "") +
+        (sl ? row("أبطأ تمرين", `<i dir="ltr">${esc(sl.name)}</i> · ${fmtRest(sl.per)}`) : "") +
+        (A.idled ? row("ليه وقفت؟", "30 دقيقة من غير ولا ضغطة، فالنهاية = آخر ضغطة") : "");
+    } else {
+      const p = paceInfo(now), sl = slowestEx();
+      main = stat("فاضل", "~" + minTxt(p.left), "hi") + stat("هتخلص", fmtHM(p.end));
+      if (p.late != null) {
+        const d = p.late;
+        chip = Math.abs(d) <= 1 ? '<span class="chip ok">في الميعاد</span>' : d < 0 ? '<span class="chip ok">سابق ' + (-d) + ' د</span>' : '<span class="chip late">متأخر ' + d + ' د</span>';
+      }
+      det = row("بدأت", fmtHM(A.start)) + row("عدّى", Math.floor((now - A.start) / 60000) + " د") +
+        row("متوسط المجموعة", fmtRest(p.pace) + (p.mine == null ? " (تقدير)" : p.marks.length <= 3 ? " (لسه بيتظبط)" : "")) +
+        (sl ? row("أبطأ تمرين لحد دلوقتي", `<i dir="ltr">${esc(sl.name)}</i> · ${fmtRest(sl.per)}`) : "");
+    }
+    return `<div class="tc${etaOpen ? " open" : ""}" data-a="eta" role="button" tabindex="0" aria-expanded="${etaOpen}"><div class="tm">${main}${chip}<span class="chev">▾</span></div>${etaOpen ? `<div class="td">${det}</div>` : ""}</div>`;
   }
   const totalSets = () => exList().reduce((a, x) => a + x.sets, 0);
   const sk = (id, i) => id + "_" + i;
@@ -246,7 +357,21 @@
   const doneAll = () => exList().reduce((a, x) => a + doneCount(x), 0);
   const sessionMinutes = () => A.start ? Math.round(Math.min(CLOCK_CAP, (A.end || Date.now()) - A.start) / 60000) : 0;
   // stop the clock (keeps an earlier stop, never runs past the 3-hour cap)
-  function stopClock() { if (A.start && !A.end) A.end = Math.min(Date.now(), A.start + CLOCK_CAP); }
+  function stopClock() { checkIdle(); if (A.start && !A.end) A.end = Math.min(Date.now(), A.start + CLOCK_CAP); }
+
+  // the time numbers saved with every session
+  function timing() {
+    const ts = markTimes(), ex = exTimesOf(A.st);
+    const walk = cardioList().map(x => ({ id: x.id, name: x.name, sec: walkSecOf(x) })).filter(w => w.sec != null);
+    return {
+      startedAt: A.start || null, endedAt: A.end || null,
+      avgSetSec: ts.length > 1 ? Math.round((ts[ts.length - 1] - ts[0]) / 1000 / (ts.length - 1)) : null,
+      firstSetSec: ts.length && A.start ? Math.max(0, Math.round((ts[0] - A.start) / 1000)) : null,
+      exTimes: ex.map(e => ({ id: e.id, name: e.name, sec: e.sec, sets: e.n })),
+      walkSec: walk.length ? walk.reduce((a, w) => a + w.sec, 0) : null
+    };
+  }
+  const minDec = sec => (Math.round(sec / 6) / 10).toFixed(1);
 
   function buildText() {
     const d = A.d0 || todayISO(), wi = weekInfo(d);
@@ -259,7 +384,16 @@
       }
     });
     cardioList().forEach(x => { t += "\n" + x.name + ": " + cvText(cv(x)) + (A.st["step_" + x.id] ? "" : " (not done)"); });
-    t += `\n\nStretches: ${A.st.step_str ? "done" : "not marked"}\nShoulder pain today: ${A.st.shoulder || "—"}\nSession time: ${sessionMinutes()} min`;
+    const tm = timing();
+    if (tm.exTimes.length || tm.walkSec != null) {
+      const parts = tm.exTimes.map(e => e.name + " " + minDec(e.sec) + " min");
+      if (tm.walkSec != null) parts.push("Incline Walk " + minDec(tm.walkSec) + " min");
+      t += "\nTime per exercise: " + parts.join(" | ");
+    }
+    t += `\n\nStretches: ${A.st.step_str ? "done" : "not marked"}\nShoulder pain today: ${A.st.shoulder || "—"}\n`;
+    t += A.start
+      ? `Started: ${fmt24(A.start)} | Finished: ${A.end ? fmt24(A.end) : "—"} | Duration: ${sessionMinutes()} min | Avg per set: ${tm.avgSetSec != null ? minDec(tm.avgSetSec) + " min" : "—"}${A.idled ? " (clock stopped after 30 min idle)" : ""}`
+      : `Session time: ${sessionMinutes()} min`;
     return t;
   }
   // saves the active session into history (used by the finish button and when replacing an open session)
@@ -272,6 +406,7 @@
     const rows = [];
     exList().forEach(x => { for (let i = 0; i < x.sets; i++) { const s = A.st[sk(x.id, i)]; rows.push({ id: x.id, name: x.name, set: i + 1, kg: x.bw ? null : (s && s.w !== "" ? Number(s.w) : null), plates: s ? plateCount(x, s.w) : null, reps: s && s.f ? s.r : null, felt: s ? s.f : null }); } });
     const rec = { id: A.hid || ("s" + Date.now()), day: A.day, name: A.plan.name, date: A.d0, week: wi.week, block: wi.block, done: doneAll(), total: totalSets(), minutes: sessionMinutes(), shoulder: A.st.shoulder || null, rows, cardio: cardioList().map(x => Object.assign({ id: x.id, name: x.name, done: !!A.st["step_" + x.id] }, cv(x))), text: buildText(), finishedAt: Date.now() };
+    Object.assign(rec, timing());
     const old = getHist().find(r => r.id === rec.id);
     A.hid = rec.id;
     const ok = upsertHist(rec);
@@ -289,7 +424,7 @@
   }
   function topSession() {
     const wi = weekInfo(A.d0 || todayISO());
-    $("topRow").innerHTML = `<div class="ttl"><button type="button" class="back" data-a="go" data-href="#home" aria-label="الرئيسية">→</button><h1>${esc(A.plan.name)} — الأسبوع ${wi.week}</h1></div><div class="meta"><button type="button" class="clock idle" id="clock" data-a="clock" aria-label="ساعة الجلسة">▶ 0:00</button><span class="cnt" id="cnt">0/${totalSets()}</span></div>`;
+    $("topRow").innerHTML = `<div class="ttl"><button type="button" class="back" data-a="go" data-href="#home" aria-label="الرئيسية">→</button><div class="tt"><h1 dir="ltr">${esc(A.plan.name)}</h1><small>الأسبوع ${wi.week} | Block ${wi.block}</small></div></div><button type="button" class="clock big idle" id="clock" data-a="clock" aria-label="ساعة الجلسة">▶ 0:00</button>`;
     tickClock();
   }
   function capClock() {
@@ -298,15 +433,21 @@
     if (first) setTimeout(() => alert("ساعة الجلسة وقفت لوحدها عند 3 ساعات. شكلك نسيت تدوس «خلّصت» أو تعلّم آخر مجموعة."), 0);
   }
   function tickClock() {
-    tickEta();
+    if (checkIdle()) syncWake();
     if (A && A.start && !A.end && Date.now() - A.start > CLOCK_CAP) capClock();
+    tickEta();
     const c = $("clock");
     if (!c || !A) return;
-    if (!A.start) { c.textContent = "▶ 0:00"; c.className = "clock idle"; return; }
+    if (!A.start) { c.textContent = "▶ 0:00"; c.className = "clock big idle"; return; }
     c.textContent = fmtClock((A.end || Date.now()) - A.start);
-    c.className = "clock" + (A.end ? " stopped" : "");
+    c.className = "clock big" + (A.end ? " stopped" : "");
   }
-  function tickEta() { const e = $("eta"); if (e) e.innerHTML = ROUTE === "session" && A ? etaLine() : ""; }
+  // rebuilt only when its text changes, so a tap on it is never lost to the 1-second tick
+  function tickEta() {
+    const e = $("eta"); if (!e) return;
+    const h = ROUTE === "session" && A ? etaHTML() : "";
+    if (e.__h !== h) { e.innerHTML = h; e.__h = h; }
+  }
 
   /* ================= session screen (logic from the reference) ================= */
   function setHTML(x, i) {
@@ -410,7 +551,8 @@ ${sets}</div></section>`;
 
   function sessionClick(b, a) {
     unlockAudio();
-    if (a === "clock") { if (!A.start) { A.start = Date.now(); A.end = null; saveA(); } tickClock(); return; }
+    if (a === "clock") { if (!A.start) { A.start = A.lastTap = Date.now(); A.end = null; saveA(); } tickClock(); return; }
+    if (a === "eta") { etaOpen = !etaOpen; tickEta(); return; }
     if (a === "toggle") {
       const id = b.dataset.id, old = A.st.open;
       A.st.open = old === id ? null : id; saveA();
@@ -431,7 +573,7 @@ ${sets}</div></section>`;
         A.st[x.id + "_v"] = v; touch(); saveA(); rerenderEx(x.id); tickClock(); return;
       }
       if (A.restKind === x.id && A.restEnd > Date.now()) { restSkip(); rerenderEx(x.id); return; }
-      touch(); saveA();
+      touch(); A.st[x.id + "_t0"] = Date.now(); delete A.st[x.id + "_t1"]; saveA();
       startRest(cv(x).min * 60, x.id);
       rerenderEx(x.id); tickClock(); return;
     }
@@ -452,6 +594,7 @@ ${sets}</div></section>`;
       s.f = s.f === b.dataset.v ? null : b.dataset.v;
       if (s.f && i + 1 < x.sets) { const n = sk(id, i + 1); if (!A.st[n] || A.st[n].f == null) A.st[n] = { w: s.w, r: +x.rt, f: null }; }
     } else return;
+    if (!isOk(s)) delete s.t; else if (!s.t) s.t = Date.now(); // when the set was marked (for the real pace)
     touch();
     const allDone = a === "f" && allFinished();
     if (allDone) stopClock();   // last thing marked: the session is over
@@ -486,6 +629,7 @@ ${sets}</div></section>`;
     }
     if (t.dataset.a === "step") {
       A.st["step_" + t.dataset.id] = t.checked;
+      if (t.checked && A.st[t.dataset.id + "_t0"] && !A.st[t.dataset.id + "_t1"]) A.st[t.dataset.id + "_t1"] = Date.now();
       // "done walking": the clock starts at 5:00 so the walk is counted
       if (t.dataset.id === "run" && t.checked && !A.start) A.start = Date.now() - WALK_MS;
       touch();
@@ -541,7 +685,7 @@ ${sets}</div></section>`;
       stopTick();
       const late = -left;
       const kind = A.restKind; A.restEnd = 0; A.restKind = null;
-      if (kind) { A.st["step_" + kind] = true; if (allFinished()) stopClock(); }
+      if (kind) { A.st["step_" + kind] = true; A.st[kind + "_t1"] = A.st[kind + "_t1"] || Date.now() + left * 1000; if (!A.idled && !A.end) A.lastTap = Math.max(A.lastTap || 0, A.st[kind + "_t1"]); if (allFinished()) stopClock(); }
       saveA();
       if (late < 60) { ring(); notifyRestEnd(kind); } else cancelBeeps();
       el.classList.add("on", "end");
@@ -589,7 +733,7 @@ ${sets}</div></section>`;
   }
   function wakeOff() { if (APP) { try { APP.keepOn(false); } catch (e) {} return; } try { if (wl) wl.release(); } catch (e) {} wl = null; }
   // the screen stays on from "done walking" until the session is copied (on any screen of the app)
-  const wantWake = () => !!(A && A.st && (A.st.step_run || A.st.step_warm || A.start) && !A.finished);
+  const wantWake = () => !!(A && A.st && (A.st.step_run || A.st.step_warm || A.start) && !A.finished && !A.idled);
   function syncWake() { if (wantWake()) wakeOn(); else wakeOff(); }
 
   /* ================= rest-end notification (when the app is not on screen) ================= */
@@ -640,8 +784,9 @@ ${sets}</div></section>`;
     } else {
       const d = PLAN.days[nx.key], r = resolveDay(nx.key);
       const exN = r.items.filter(x => !x.type);
-      const mins = Math.round(etaSec(r.items, {}, Date.now()) / 60);
-      const sets = exN.reduce((a, x) => a + x.sets, 0);
+      const sets = exN.reduce((a, x) => a + x.sets, 0), hp = histPace(nx.key);
+      const walk = r.items.filter(x => x.type === "cardio").reduce((a, x) => a + (+x.min || 15) * 60, 0);
+      const mins = Math.round((sets * (hp ? hp.set : defaultSetSec(r.items)) + walk) / 60);
       html += `<div class="card today"><div class="lbl">${lastToday ? "خلّصت " + esc(nx.last.name) + " النهارده. الجلسة الجاية:" : "النهارده عليه الدور"}</div>${nx.restTaken ? `<div class="sub">ريّحت يوم في اللفة دي، فمفيش راحة بعد ${esc(nx.last.name)}.</div>` : ""}<div class="big">${esc(d.name)}</div><div class="sub">${esc(d.ar)}</div><div class="sub">${exN.length} تمارين · ${sets} مجموعة · ~${mins} دقيقة · الأسبوع ${wi.week} | Block ${wi.block}</div>
       ${open && A.day === nx.key ? "" : `<button type="button" class="btn" data-a="start" data-d="${nx.key}">ابدأ جلسة ${esc(d.name)}</button>`}
       <button type="button" class="btn2" data-a="pick">اختار يوم تاني</button></div>`;
@@ -697,13 +842,26 @@ ${sets}</div></section>`;
     topSimple("السجل");
     const h = sortedHist().reverse();
     if (!h.length) { $("view").innerHTML = `<div class="empty">لسه مفيش جلسات خلصت.<br>لما تدوس "خلّصت — احفظ وارفع الجلسة" هتظهر هنا.</div>`; return; }
-    $("view").innerHTML = h.map(r => `<button type="button" class="hl" data-a="hopen" data-id="${esc(r.id)}"><div class="r1"><b>${esc(r.name)}</b><span class="muted">${dmy(r.date)}</span></div><div class="r1"><span class="muted">الأسبوع ${r.week} | Block ${r.block} · ${r.minutes} دقيقة</span><span class="${r.done === r.total ? "ok" : "part"}">${r.done}/${r.total}</span></div>${upLabel(r) ? `<div class="r1"><span class="muted">${upLabel(r)}</span></div>` : ""}</button>`).join("");
+    $("view").innerHTML = h.map(r => `<button type="button" class="hl" data-a="hopen" data-id="${esc(r.id)}"><div class="r1"><b>${esc(r.name)}</b><span class="muted">${dmy(r.date)}</span></div><div class="r1"><span class="muted">الأسبوع ${r.week} | Block ${r.block}${r.startedAt ? "" : " · " + r.minutes + " دقيقة"}</span><span class="${r.done === r.total ? "ok" : "part"}">${r.done}/${r.total}</span></div>${timeChips(r)}${upLabel(r) ? `<div class="r1"><span class="muted">${upLabel(r)}</span></div>` : ""}</button>`).join("");
+  }
+  // start · end · length · average set (sessions saved before this version have none of it)
+  function timeChips(r) {
+    if (!r.startedAt) return "";
+    const c = [["بدأت", fmtHM(r.startedAt)], ["خلصت", r.endedAt ? fmtHM(r.endedAt) : "—"], ["المدة", r.minutes + " د"], ["المجموعات", r.done + "/" + r.total]];
+    if (r.avgSetSec) c.push(["متوسط المجموعة", fmtRest(r.avgSetSec)]);
+    return `<div class="tg">${c.map(([l, v]) => `<span><small>${l}</small><b>${v}</b></span>`).join("")}</div>`;
+  }
+  function exTimesHTML(r) {
+    const list = (r.exTimes || []).slice();
+    if (r.walkSec != null) list.push({ name: "Incline Walk", sec: r.walkSec });
+    if (!list.length) return "";
+    return `<h2 class="sub2">وقت كل تمرين</h2><ol class="et">${list.map(e => `<li><span dir="ltr">${esc(e.name)}</span><b>${minDec(e.sec)} د</b></li>`).join("")}</ol>`;
   }
   function renderHistDetail(id) {
     const r = getHist().find(x => x.id === id);
     if (!r) { location.replace("#history"); return; }
     topBack(r.name + " — " + dmy(r.date), "#history");
-    $("view").innerHTML = `<div class="card"><p class="muted">الأسبوع ${r.week} | Block ${r.block} · ${r.done}/${r.total} مجموعة · ${r.minutes} دقيقة</p>
+    $("view").innerHTML = `<div class="card"><p class="muted">الأسبوع ${r.week} | Block ${r.block}${r.startedAt ? "" : ` · ${r.done}/${r.total} مجموعة · ${r.minutes} دقيقة`}</p>${timeChips(r)}${exTimesHTML(r)}
 <textarea class="code out-static" id="hout" readonly aria-label="نص الجلسة">${esc(r.text)}</textarea>
 <button type="button" class="btn2" data-a="hup" data-id="${esc(r.id)}">☁ ${r.up ? "ارفعها تاني" : "ارفع الجلسة"}</button>
 <div class="msg" id="humsg" role="status">${upLabel(r)}${r.upPath ? ` <span dir="ltr">(${esc(r.upPath)})</span>` : ""}</div>
@@ -840,7 +998,9 @@ ${sets}</div></section>`;
   }
   function upLabel(r) { return r.up ? "☁ اترفعت " + dmy(isoOf(new Date(r.up))) : inQ(r.id) ? "⏳ مستنية تترفع" : ""; }
   function sessionDoc(r) {
-    return JSON.stringify({ app: "gym-log", v: 1, id: r.id, date: r.date, day: r.day, name: r.name, week: r.week, block: r.block, done: r.done, total: r.total, minutes: r.minutes, shoulder: r.shoulder || null, rows: r.rows || null, text: r.text, uploadedAt: new Date().toISOString() }, null, 1);
+    return JSON.stringify({ app: "gym-log", v: 1, id: r.id, date: r.date, day: r.day, name: r.name, week: r.week, block: r.block, done: r.done, total: r.total, minutes: r.minutes, shoulder: r.shoulder || null, rows: r.rows || null, text: r.text,
+      startedAt: r.startedAt ? new Date(r.startedAt).toISOString() : null, endedAt: r.endedAt ? new Date(r.endedAt).toISOString() : null,
+      avgSetSec: r.avgSetSec == null ? null : r.avgSetSec, firstSetSec: r.firstSetSec == null ? null : r.firstSetSec, exTimes: r.exTimes || null, walkSec: r.walkSec == null ? null : r.walkSec, uploadedAt: new Date().toISOString() }, null, 1);
   }
   // returns {ok, path} | {ok:false, status} ; throws on network errors
   async function uploadRec(r) {
@@ -945,16 +1105,30 @@ ${sets}</div></section>`;
   }
 
   /* ================= settings screen ================= */
+  // the colors themselves live in styles.css ([data-theme=…]); bg and go here are only for the status bar and the picker
+  const THEMES = [
+    { id: "lime", name: "ليموني", bg: "#0B0C0F", panel: "#15171C", go: "#C6FF3D" },
+    { id: "blue", name: "أزرق", bg: "#0A0D14", panel: "#131926", go: "#4DA8FF" },
+    { id: "orange", name: "برتقالي", bg: "#100C0A", panel: "#1C1612", go: "#FF8A3D" },
+    { id: "purple", name: "بنفسجي", bg: "#0D0B14", panel: "#181424", go: "#B68CFF" },
+    { id: "light", name: "فاتح (للنهار)", bg: "#F3F5F8", panel: "#FFFFFF", go: "#2E7D18", light: true }
+  ];
+  const curTheme = () => { const t = LS.get(K.theme, "lime"); return THEMES.find(x => x.id === t) || THEMES[0]; }; // old values (auto/dark) fall back to lime
   function applyTheme() {
-    const t = LS.get(K.theme, "auto");
-    if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
-    else document.documentElement.removeAttribute("data-theme");
+    const t = curTheme(), root = document.documentElement;
+    root.setAttribute("data-theme", t.id);
+    root.style.colorScheme = t.light ? "light" : "dark";
+    const m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute("content", t.bg);
+    if (APP) { try { APP.bars(t.bg, !!t.light); } catch (e) {} } // older APKs have no bars(): the bar just stays dark
+  }
+  function themePicker() {
+    const cur = curTheme().id;
+    return `<div class="card"><h2>الألوان</h2><div class="themes">${THEMES.map(t => `<button type="button" data-a="theme" data-v="${t.id}" aria-pressed="${t.id === cur}"><span class="pv" style="background:${t.bg}"><i style="background:${t.panel}"><em style="background:${t.go}"></em></i></span><span>${t.name}</span></button>`).join("")}</div></div>`;
   }
   function renderSettings() {
     topSimple("الإعدادات");
-    const theme = LS.get(K.theme, "auto");
     const ovrN = Object.values(((LS.get(K.ovr, {}) || {}).days) || {}).reduce((a, d) => a + Object.keys(d || {}).length, 0);
-    $("view").innerHTML = `
+    $("view").innerHTML = themePicker() + `
 <div class="card"><h2>المزامنة مع gym-data</h2>
 <p class="muted">الجلسات بتترفع على ريبو private، والخطة الجديدة بتنزل منه لوحدها لما التطبيق يتفتح وفيه نت. الـ token بيتحفظ على الموبايل ده بس، ومش بيدخل في النسخة الاحتياطية.</p>
 <label class="fld">صاحب الريبو<input id="sOwner" dir="ltr" autocomplete="off" spellcheck="false" value="${esc(syncCfg().owner)}"></label>
@@ -1030,7 +1204,10 @@ ${syncReady() ? `<button type="button" class="btn2 danger" data-a="sforget">ام
       }
       $("bfile").click(); return;
     }
-    if (a === "theme") { LS.set(K.theme, b.dataset.v); applyTheme(); renderSettings(); }
+    if (a === "theme") {
+      LS.set(K.theme, b.dataset.v); applyTheme();
+      document.querySelectorAll('[data-a="theme"]').forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    }
   }
 
   /* ================= router & events ================= */
@@ -1042,6 +1219,7 @@ ${syncReady() ? `<button type="button" class="btn2 danger" data-a="sforget">ام
     $("tabs").hidden = sess;
     $("barWrap").hidden = !sess;
     $("eta").hidden = !sess;
+    if (!sess) etaOpen = false;
     document.querySelectorAll("#tabs a").forEach(a => { if (a.dataset.r === r) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
     if (sess) {
       if (!A) { location.replace("#home"); return; }
@@ -1076,11 +1254,13 @@ ${syncReady() ? `<button type="button" class="btn2 danger" data-a="sforget">ام
       fr.readAsText(t.files[0]);
     }
   });
+  document.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.dataset && e.target.dataset.a === "eta") { e.preventDefault(); e.target.click(); } });
   $("restAdd").addEventListener("click", restAdd);
   $("restSkip").addEventListener("click", restSkip);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { armBg(); return; }
     clearTimeout(bgT); clearRestNotice();
+    checkIdle();
     if (A && A.restEnd) { if (!restTick) runTick(); else drawRest(); }
     tickClock();
     syncWake(); // the browser drops the wake lock when the app leaves the screen
@@ -1103,6 +1283,7 @@ ${syncReady() ? `<button type="button" class="btn2 danger" data-a="sforget">ام
     .then(p => {
       PLAN = p;
       loadActive();
+      checkIdle(); // the app may have been closed for hours: the clock ends at the last mark
       window.addEventListener("hashchange", route);
       route();
       if (A && A.restEnd) { if (A.restEnd > Date.now()) runTick(); else { A.restEnd = 0; saveA(); } }

@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.view.View
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -85,6 +86,22 @@ class MainActivity : Activity() {
 
     inner class Bridge {
         @JavascriptInterface fun version(): String = packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+
+        /** Status and navigation bar color follow the app theme; light=true switches to dark icons. */
+        @JavascriptInterface fun bars(color: String, light: Boolean) {
+            val c = try { Color.parseColor(color) } catch (_: Exception) { return }
+            runOnUiThread {
+                window.statusBarColor = c
+                window.navigationBarColor = c
+                web.setBackgroundColor(c)
+                @Suppress("DEPRECATION")
+                var f = window.decorView.systemUiVisibility
+                f = if (light) f or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                    else f and (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR).inv()
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = f
+            }
+        }
 
         @JavascriptInterface fun keepOn(on: Boolean) {
             runOnUiThread {
