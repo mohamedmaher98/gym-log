@@ -1,6 +1,6 @@
 /* Service worker: cache-first for everything. Bump VERSION on every release
    so the old cache is dropped and phones pick up the new files. */
-const VERSION = "1.0.9";
+const VERSION = "1.2.1";
 const CACHE = "gym-log-" + VERSION;
 const ASSETS = [
   "./",
@@ -10,11 +10,34 @@ const ASSETS = [
   "manifest.json",
   "data/plan.json",
   "icons/logo.svg",
-  "fonts/ReadexPro.ttf",
+  "icons/hero.svg",
+  "fonts/Tajawal-Regular.ttf",
+  "fonts/Tajawal-Medium.ttf",
+  "fonts/Tajawal-Bold.ttf",
   "icons/icon-192.png",
   "icons/icon-512.png",
   "icons/icon-maskable-192.png",
   "icons/icon-maskable-512.png",
+  "gifs/t/0194.png",
+  "gifs/t/0201.png",
+  "gifs/t/0203.png",
+  "gifs/t/0238.png",
+  "gifs/t/0276.png",
+  "gifs/t/0313.png",
+  "gifs/t/0314.png",
+  "gifs/t/0318.png",
+  "gifs/t/0334.png",
+  "gifs/t/0577.png",
+  "gifs/t/0585.png",
+  "gifs/t/0594.png",
+  "gifs/t/0596.png",
+  "gifs/t/0597.png",
+  "gifs/t/0599.png",
+  "gifs/t/0602.png",
+  "gifs/t/0739.png",
+  "gifs/t/0861.png",
+  "gifs/t/1349.png",
+  "gifs/t/1627.png",
   "gifs/0194.gif",
   "gifs/0201.gif",
   "gifs/0203.gif",

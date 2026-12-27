@@ -9,8 +9,8 @@ android {
         applicationId = "com.maher.gym"
         minSdk = 29
         targetSdk = 34
-        versionCode = 5
-        versionName = "2.2.0"
+        versionCode = 11
+        versionName = "2.4.1"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -22,7 +22,7 @@ android {
 // The web app lives in the repo root; copy it into the APK assets on every build.
 val copyWeb by tasks.registering(Sync::class) {
     from(rootProject.file("..")) {
-        include("index.html", "app.js", "styles.css", "data/**", "gifs/**", "icons/logo.svg", "fonts/**")
+        include("index.html", "app.js", "styles.css", "data/**", "gifs/**", "icons/*.svg", "fonts/**")
     }
     into(file("src/main/assets/www"))
 }

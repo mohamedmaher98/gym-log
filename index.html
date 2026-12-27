@@ -3,26 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0B0C0F">
+<meta name="theme-color" content="#0E0E0E">
 <meta name="color-scheme" content="dark light">
-<script>try{var t=JSON.parse(localStorage.getItem("gym.theme"));document.documentElement.setAttribute("data-theme",["lime","blue","orange","purple","light"].indexOf(t)>=0?t:"lime")}catch(e){document.documentElement.setAttribute("data-theme","lime")}</script>
+<script>try{var t=JSON.parse(localStorage.getItem("gym.look"));document.documentElement.setAttribute("data-theme",["gold","blue","green","purple","light"].indexOf(t)>=0?t:"gold")}catch(e){document.documentElement.setAttribute("data-theme","gold")}</script>
 <title>gym</title>
 <link rel="icon" href="icons/logo.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/Tajawal-Regular.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="fonts/Tajawal-Medium.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="fonts/Tajawal-Bold.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="styles.css">
 </head>
-<body>
-<header class="top">
-  <div class="row" id="topRow"></div>
-  <div class="prog" id="barWrap" hidden><div class="bar"><i id="bar"></i></div><span class="cnt" id="cnt" dir="ltr">0/0</span></div>
-  <div class="eta" id="eta" hidden></div>
-  <div class="rest" id="rest" role="timer" aria-live="polite"><span class="t"><span class="l" id="restL">راحة</span><span id="restT">1:30</span></span><button type="button" id="restAdd">+30 ث</button><button type="button" id="restSkip">خلاص</button></div>
-</header>
+<body data-r="home">
+<header class="top"><div class="row" id="topRow"></div><div id="eta" hidden></div></header>
 <main id="view"></main>
+<div class="rest" id="rest" role="timer"><span class="rg"><svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="rgG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--g1)"/><stop offset="1" style="stop-color:var(--g2)"/></linearGradient></defs><circle cx="50" cy="50" r="45"/><circle id="ringFg" cx="50" cy="50" r="45" pathLength="100"/></svg><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" style="stroke:currentColor;stroke-width:1.8"/><path d="M12 7.5V12l3 2"/></svg></span><span class="t"><small id="restL">راحة</small><b id="restT">1:30</b></span><button type="button" id="restAdd">زوّد 30 ث</button><button type="button" id="restSkip">كفاية</button></div>
 <nav class="tabs" id="tabs" hidden>
-  <a href="#home" data-r="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/></svg>النهارده</a>
-  <a href="#history" data-r="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>السجل</a>
-  <a href="#settings" data-r="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>الإعدادات</a>
+  <a href="#home" data-r="home"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9H4z"/></svg>النهارده</a>
+  <a href="#history" data-r="history"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>السجل</a>
+  <a href="#settings" data-r="settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>الإعدادات</a>
 </nav>
+<div class="sheet" id="sheet" hidden><div class="shade" data-a="shut"></div><div class="in" id="sheetIn" role="dialog" aria-modal="true"></div></div>
 <script src="app.js"></script>
 </body>
 </html>

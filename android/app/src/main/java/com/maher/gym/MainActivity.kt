@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
@@ -33,15 +34,15 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.parseColor("#0B0C0F")
-        window.navigationBarColor = Color.parseColor("#0B0C0F")
+        window.statusBarColor = Color.parseColor("#0E0E0E")
+        window.navigationBarColor = Color.parseColor("#0E0E0E")
         RestAlarm.ensureChannel(this)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
 
         web = WebView(this)
-        web.setBackgroundColor(Color.parseColor("#0B0C0F"))
+        web.setBackgroundColor(Color.parseColor("#0E0E0E"))
         setContentView(web)
         val s = web.settings
         s.javaScriptEnabled = true
@@ -109,6 +110,9 @@ class MainActivity : Activity() {
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
+
+        /** A light tick for every step of a ruler; follows the phone's own touch-feedback setting. */
+        @JavascriptInterface fun tick() { runOnUiThread { web.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) } }
 
         @JavascriptInterface fun restAt(epochMs: String) {
             val at = epochMs.toLongOrNull() ?: return
